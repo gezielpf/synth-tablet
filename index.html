@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16181d">
+<title>Synth Tablet - teste</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-192.png">
+<style>
+:root{--fundo:#16181d;--chapa:#22252c;--borda:#343842;--texto:#e9e6df;--fraco:#9a9ca3;--ambar:#ffb43a;--visor:#120d04;--ok:#62d08a;--erro:#ff6b5e}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--fundo);color:var(--texto);font:17px/1.45 system-ui,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+body{padding:18px max(18px,env(safe-area-inset-right)) 40px max(18px,env(safe-area-inset-left))}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+header img{width:52px;height:52px;border-radius:12px}
+h1{font-size:26px;margin:0;font-weight:650;letter-spacing:-.01em}
+header p{margin:0;color:var(--fraco)}
+#versao{margin-left:auto;color:var(--fraco);font-size:14px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:16px;align-items:start}
+section{background:var(--chapa);border:1px solid var(--borda);border-radius:14px;padding:18px}
+h2{font-size:19px;margin:0 0 4px;display:flex;align-items:center;gap:10px}
+h2 .n{width:30px;height:30px;border-radius:50%;background:var(--visor);color:var(--ambar);display:grid;place-items:center;font-size:16px;flex:none}
+h2 .luz{margin-left:auto;width:14px;height:14px;border-radius:50%;background:#4a4d55;flex:none}
+h2 .luz.ok{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+h2 .luz.erro{background:var(--erro);box-shadow:0 0 10px var(--erro)}
+section>p{margin:0 0 12px;color:var(--fraco);font-size:15.5px}
+button,select,label.arq{font:inherit;color:var(--texto);background:#30343d;border:1px solid #474c58;border-radius:10px;padding:13px 18px;min-height:52px;cursor:pointer}
+button:active{background:#3c414c}
+button.forte{background:var(--ambar);border-color:var(--ambar);color:#201400;font-weight:650}
+button:disabled{opacity:.45}
+button:focus-visible,select:focus-visible,label.arq:focus-within{outline:3px solid var(--ambar);outline-offset:2px}
+.linha{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.visor{background:var(--visor);color:var(--ambar);border-radius:10px;padding:12px 14px;font:15px/1.5 ui-monospace,Consolas,monospace;margin-top:12px;white-space:pre-wrap;word-break:break-word;min-height:50px}
+.visor.erro{color:var(--erro)}
+.notas{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin-top:12px}
+.notas button{padding:0;min-height:64px;touch-action:none}
+.notas button.on{background:var(--ambar);color:#201400}
+.medidor{height:10px;background:var(--visor);border-radius:5px;overflow:hidden;margin-top:12px}
+.medidor i{display:block;height:100%;width:0;background:var(--ambar)}
+label.arq{display:inline-flex;align-items:center}
+label.arq input{position:absolute;opacity:0;width:1px;height:1px}
+ul{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+li{display:flex;gap:8px;align-items:center;background:#1b1e24;border-radius:10px;padding:8px 8px 8px 14px}
+li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li small{color:var(--fraco)}
+li button{min-height:44px;padding:8px 14px}
+select{width:100%;margin-top:10px}
+input[type=range]{width:100%;accent-color:var(--ambar);height:40px}
+ol{margin:0;padding-left:22px;color:var(--fraco);font-size:15.5px}
+ol li{display:list-item;background:none;padding:2px 0;border-radius:0}
+</style>
+</head>
+<body>
+<header>
+  <img src="icone-192.png" alt="">
+  <div><h1>Synth Tablet</h1><p>Teste do teclado, do som e dos arquivos neste tablet</p></div>
+  <span id="versao"></span>
+</header>
+<main>
+  <section>
+    <h2><span class="n">1</span>Ligar o som<span class="luz" id="luzSom"></span></h2>
+    <p>Comece por aqui. Depois toque nos quadros abaixo para ouvir o som de teste.</p>
+    <div class="linha"><button class="forte" id="btSom">Ligar o som</button><button id="btSilencio">Silêncio</button></div>
+    <div class="notas" id="notas"></div>
+    <input type="range" id="geral" min="0" max="100" value="50" aria-label="Volume geral">
+    <div class="medidor"><i id="nivel"></i></div>
+    <div class="visor" id="visSom">Som desligado.</div>
+  </section>
+
+  <section>
+    <h2><span class="n">2</span>Ligar o Launchkey<span class="luz" id="luzMidi"></span></h2>
+    <p>Conecte o teclado no tablet pelo adaptador USB-C e toque no botão. O Chrome vai pedir permissão: aceite.</p>
+    <div class="linha"><button class="forte" id="btMidi">Procurar o teclado</button><button id="btDaw" disabled>Ligar modo DAW</button></div>
+    <div class="visor" id="visMidi">Teclado ainda não procurado.</div>
+    <div class="visor" id="visMsg">Toque uma tecla, mexa um fader ou aperte um pad: o que chegar aparece aqui.</div>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span>Carregar um som SF2<span class="luz" id="luzSf"></span></h2>
+    <p>Escolha um arquivo SF2 guardado no tablet. Ele fica salvo dentro do app para as próximas vezes.</p>
+    <div class="linha"><label class="arq">Escolher arquivo SF2<input type="file" id="arq" multiple></label></div>
+    <ul id="guardados"></ul>
+    <select id="timbres" hidden aria-label="Timbre"></select>
+    <div class="visor" id="visSf">Nenhum som carregado: as teclas tocam o som de teste.</div>
+  </section>
+
+  <section>
+    <h2><span class="n">4</span>Instalar como app</h2>
+    <ol>
+      <li>No Chrome, toque nos três pontinhos no canto de cima.</li>
+      <li>Toque em "Adicionar à tela inicial" ou "Instalar app".</li>
+      <li>Abra pelo ícone novo: ele abre em tela cheia e funciona sem internet.</li>
+    </ol>
+    <div class="linha" style="margin-top:12px"><button id="btInstalar" hidden>Instalar agora</button></div>
+    <div class="visor" id="visApp"></div>
+  </section>
+
+  <section>
+    <h2><span class="n">5</span>Resultado do teste</h2>
+    <p>Depois de fazer os passos 1 a 3, copie este texto e mande para o Claude.</p>
+    <div class="linha"><button class="forte" id="btCopiar">Copiar resultado</button></div>
+    <div class="visor" id="resultado"></div>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
