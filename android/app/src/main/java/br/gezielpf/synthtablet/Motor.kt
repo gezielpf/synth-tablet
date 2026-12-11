@@ -18,5 +18,8 @@ object Motor {
     @JvmStatic external fun reverb(modo: Int)
     @JvmStatic external fun reverbQuantidade(q: Float)
     @JvmStatic external fun zerar()
+    @JvmStatic external fun nucleosRapidos(on: Boolean)
+    @JvmStatic external fun qualidade(metodo: Int)
+    @JvmStatic external fun polifonia(n: Int)
     @JvmStatic external fun automatico(on: Boolean)
 }

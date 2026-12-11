@@ -12,6 +12,10 @@
 #include <thread>
 #include <time.h>
 #include "reverb_leve.h"
+#include <sched.h>
+#include <unistd.h>
+#include <cstdio>
+#include <vector>
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "SynthMotor", __VA_ARGS__)
 
@@ -37,6 +41,41 @@ static std::atomic<int> modoReverb{1};
 static ReverbLeve reverbLeve;
 static std::atomic<float> wetLeve{0.5f};
 
+// nucleos do processador: o tablet tem nucleos rapidos e nucleos economicos; o Android pode
+// por a linha do som num economico em baixa frequencia. Aqui achamos os rapidos.
+static int nNucleos = 0;
+static cpu_set_t mascaraRapidos, mascaraTodos;
+static std::string descRapidos;
+static std::atomic<int> cpuAudio{-1};
+static std::atomic<int> afinPedida{1}, afinFeita{0};    // 1 = so nucleos rapidos, 0 = qualquer um
+static std::atomic<int> geracaoAfin{1}, geracaoFeita{0};
+
+static long lerNumero(const char *caminho) {
+    FILE *f = fopen(caminho, "r"); if (!f) return -1;
+    long v = -1; if (fscanf(f, "%ld", &v) != 1) v = -1; fclose(f); return v;
+}
+static long freqMax(int c) { char p[96]; snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c); return lerNumero(p); }
+static long freqAgora(int c) { char p[96]; snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", c); return lerNumero(p); }
+
+static void acharNucleos() {
+    nNucleos = (int) sysconf(_SC_NPROCESSORS_CONF);
+    if (nNucleos < 1) nNucleos = 1;
+    CPU_ZERO(&mascaraRapidos); CPU_ZERO(&mascaraTodos);
+    std::vector<long> fm(nNucleos);
+    long menor = -1, maior = -1;
+    for (int c = 0; c < nNucleos; c++) {
+        fm[c] = freqMax(c); CPU_SET(c, &mascaraTodos);
+        if (fm[c] > 0) { if (menor < 0 || fm[c] < menor) menor = fm[c]; if (fm[c] > maior) maior = fm[c]; }
+    }
+    descRapidos.clear();
+    for (int c = 0; c < nNucleos; c++) {
+        bool rapido = maior <= 0 || menor == maior || fm[c] > menor;
+        if (rapido) { CPU_SET(c, &mascaraRapidos); if (!descRapidos.empty()) descRapidos += ","; descRapidos += std::to_string(c); }
+    }
+    char t[64]; snprintf(t, sizeof t, " (ate %.1f GHz; economicos ate %.1f GHz)", maior / 1e6, menor / 1e6);
+    if (maior > 0) descRapidos += t;
+}
+
 static inline void semDenormais() {
 #if defined(__aarch64__)
     uint64_t f; asm volatile("mrs %0, fpcr" : "=r"(f)); asm volatile("msr fpcr, %0" :: "r"(f | (1ull << 24)));
@@ -54,6 +93,12 @@ public:
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream *s, void *data, int32_t n) override {
         long long t0 = agoraNs();
         semDenormais();
+        int g = geracaoAfin.load();
+        if (g != geracaoFeita.load()) {
+            geracaoFeita = g;
+            sched_setaffinity(0, sizeof(cpu_set_t), afinPedida.load() ? &mascaraRapidos : &mascaraTodos);
+        }
+        cpuAudio = sched_getcpu();
         float *out = static_cast<float *>(data);
         if (sy) fluid_synth_write_float(sy, n, out, 0, 2, out, 1, 2);
         else std::memset(out, 0, sizeof(float) * n * 2);
@@ -99,6 +144,7 @@ static bool abrir() {
     if (taxa == 0) { taxa = stream->getSampleRate(); reverbLeve.preparar(taxa); }
     stream->setBufferSizeInFrames(stream->getFramesPerBurst() * bursts.load());
     stream->setPerformanceHintEnabled(true);      // pede ao Android para dar CPU de sobra a linha do som
+    geracaoAfin++;                                // linha do som nova: aplicar a escolha de nucleos de novo
     afinador = std::make_unique<oboe::LatencyTuner>(*stream, stream->getFramesPerBurst() * 16);
     stream->requestStart();
     return true;
@@ -108,6 +154,7 @@ extern "C" {
 
 JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_iniciar(JNIEnv *env, jclass) {
     if (!sy) {
+        acharNucleos();
         if (!abrir()) return env->NewStringUTF("erro: a saida de som nao abriu");
         st = new_fluid_settings();
         fluid_settings_setnum(st, "synth.sample-rate", (double) taxa);
@@ -208,6 +255,18 @@ JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_automatico(JNIEnv *, j
     automatico = on;
 }
 
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_nucleosRapidos(JNIEnv *, jclass, jboolean on) {
+    afinPedida = on ? 1 : 0; geracaoAfin++;
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_qualidade(JNIEnv *, jclass, jint metodo) {
+    if (sy) fluid_synth_set_interp_method(sy, -1, metodo);
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_polifonia(JNIEnv *, jclass, jint n) {
+    if (sy) fluid_synth_set_polyphony(sy, n);
+}
+
 JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_zerar(JNIEnv *, jclass) {
     std::lock_guard<std::mutex> g(mStream);
     auto x = stream ? stream->getXRunCount() : oboe::ResultWithValue<int32_t>(0);
@@ -224,7 +283,7 @@ JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_buffer(JNIEnv *, jclas
 
 JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_info(JNIEnv *env, jclass) {
     std::lock_guard<std::mutex> g(mStream);
-    char s[500];
+    char s[900];
     if (!stream) return env->NewStringUTF("saida de som fechada");
     auto x = stream->getXRunCount();
     auto lat = stream->calculateLatencyMillis();
@@ -238,14 +297,19 @@ JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_info(JNIEnv *env, j
     double rajadaNs = burst > 0 ? 1e9 * burst / stream->getSampleRate() : 1;
     double carga = jan > 0 ? 100.0 * soma / jan : 0;           // % do tempo de som gasto calculando
     double pior = burst > 0 ? 100.0 * mx / (1e9 * burst / stream->getSampleRate()) : 0;   // pior chamada, % de uma rajada
-    snprintf(s, sizeof s, "%d Hz|%d|%d|%.1f|%s|%s|%s|%lld|%d|%d|%.0f|%.0f|%.2f|%d|%.0f|%.2f|%d|%d|%lld|%.2f",
+    int ca = cpuAudio.load();
+    long fa = ca >= 0 ? freqAgora(ca) : -1, fx = ca >= 0 ? freqMax(ca) : -1;
+    char nuc[200];
+    snprintf(nuc, sizeof nuc, "nucleo %d a %.2f GHz (max %.2f) · rapidos: %s · dica de desempenho %s",
+             ca, fa / 1e6, fx / 1e6, descRapidos.c_str(), stream->isPerformanceHintEnabled() ? "pedida" : "nao");
+    snprintf(s, sizeof s, "%d Hz|%d|%d|%.1f|%s|%s|%s|%lld|%d|%d|%.0f|%.0f|%.2f|%d|%.0f|%.2f|%d|%d|%lld|%.2f|%s",
              stream->getSampleRate(), burst, buf, lat ? lat.value() : -1.0,
              stream->getAudioApi() == oboe::AudioApi::AAudio ? "AAudio" : "OpenSL ES",
              stream->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? "baixo atraso" : "comum",
              stream->getSharingMode() == oboe::SharingMode::Exclusive ? "exclusivo" : "compartilhado",
              falhas, reaberturas.load(), v, carga, pior, mx / 1e6, automatico ? 1 : 0,
              100.0 * picoNs.load() / rajadaNs, picoNs.load() / 1e6, vozesNoPico.load(), vozesMax.load(),
-             falhas - falhasBase.load(), rajadaNs / 1e6);
+             falhas - falhasBase.load(), rajadaNs / 1e6, nuc);
     return env->NewStringUTF(s);
 }
 

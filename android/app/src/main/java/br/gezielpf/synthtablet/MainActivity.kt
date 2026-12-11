@@ -11,6 +11,7 @@ import android.media.midi.MidiManager
 import android.media.midi.MidiOutputPort
 import android.media.midi.MidiReceiver
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -45,6 +46,12 @@ class MainActivity : Activity() {
     private val historicoFalhas = ArrayDeque<Pair<Long, Long>>()
     private lateinit var bAuto: Button
     private lateinit var bReverb: Button
+    private lateinit var bNucleos: Button
+    private lateinit var bQualidade: Button
+    private lateinit var bVozes: Button
+    private var rapidos = true
+    private var qualidade = 1          // 1 linear (leve), 4 padrao do FluidSynth
+    private var vozesMax = 256
     private val notas = AtomicInteger(0)
     private var midi: MidiManager? = null
     private val abertos = mutableListOf<MidiDevice>()
@@ -63,6 +70,12 @@ class MainActivity : Activity() {
         modoReverb = prefs.getInt("modoReverb", 1)
         Motor.buffer(rajadas)
         Motor.automatico(auto)
+        rapidos = prefs.getBoolean("rapidos", true)
+        qualidade = prefs.getInt("qualidade", 1)
+        vozesMax = prefs.getInt("vozesMax", 256)
+        Motor.nucleosRapidos(rapidos)
+        Motor.qualidade(qualidade)
+        Motor.polifonia(vozesMax)
         Motor.reverb(modoReverb)
         Motor.reverbQuantidade(prefs.getInt("reverbQtd", 50) / 100f)
         mostrarBuffer()
@@ -114,6 +127,13 @@ class MainActivity : Activity() {
             bReverb = botao("") { alternarReverb() }
             addView(linha(texto("Buffer", 18f), botao("−") { mudarBuffer(-1) }, tBuffer, botao("+") { mudarBuffer(1) }, bAuto, bReverb,
                 botao("Zerar medidas") { Motor.zerar(); historicoFalhas.clear() }))
+            bNucleos = botao("") { rapidos = !rapidos; Motor.nucleosRapidos(rapidos); salvar(); mostrarBuffer() }
+            bQualidade = botao("") { qualidade = if (qualidade == 1) 4 else 1; Motor.qualidade(qualidade); salvar(); mostrarBuffer() }
+            bVozes = botao("") {
+                vozesMax = when (vozesMax) { 128 -> 192; 192 -> 256; else -> 128 }
+                Motor.polifonia(vozesMax); salvar(); mostrarBuffer()
+            }
+            addView(linha(bNucleos, bQualidade, bVozes))
             val qtd = SeekBar(this@MainActivity).apply {
                 max = 100; progress = getSharedPreferences("synth", Context.MODE_PRIVATE).getInt("reverbQtd", 50)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -133,7 +153,15 @@ class MainActivity : Activity() {
         setContentView(raiz)
     }
 
+    private fun salvar() {
+        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putBoolean("rapidos", rapidos)
+            .putInt("qualidade", qualidade).putInt("vozesMax", vozesMax).apply()
+    }
+
     private fun mostrarBuffer() {
+        bNucleos.text = if (rapidos) "Núcleos rápidos: ligado" else "Núcleos rápidos: desligado"
+        bQualidade.text = if (qualidade == 1) "Cálculo: leve" else "Cálculo: completo"
+        bVozes.text = "Vozes máx: $vozesMax"
         tBuffer.text = if (auto) "automático" else "$rajadas rajada(s)"
         bAuto.text = if (auto) "Automático: ligado" else "Automático: desligado"
         bReverb.text = when (modoReverb) { 1 -> "Reverb: leve"; 2 -> "Reverb: completo"; else -> "Reverb: desligado" }
@@ -165,7 +193,7 @@ class MainActivity : Activity() {
 
     private fun atualizar() {
         val p = Motor.info().split("|")
-        if (p.size >= 20) {
+        if (p.size >= 21) {
             val agora = System.currentTimeMillis()
             val total = p[7].toLongOrNull() ?: 0
             historicoFalhas.addLast(agora to total)
@@ -177,7 +205,9 @@ class MainActivity : Activity() {
                 String.format("%.1f", bufMs) + " ms)${if (p[13] == "1") " automático" else ""} · atraso ${p[3]} ms\n" +
                 "Falhas nos últimos 10 s: $recentes (total $total) · carga média ${p[10]}% · pior chamada ${p[11]}% de uma rajada (${p[12]} ms) · vozes ${p[9]}" +
                 (if (p[8] != "0") " · saída reaberta ${p[8]}x" else "") + "\n" +
-                "Desde o último Zerar: pior chamada ${p[14]}% de uma rajada (${p[15]} ms, com ${p[16]} vozes) · máximo de vozes ${p[17]} · falhas ${p[18]}"
+                "Desde o último Zerar: pior chamada ${p[14]}% de uma rajada (${p[15]} ms, com ${p[16]} vozes) · máximo de vozes ${p[17]} · falhas ${p[18]}\n" +
+                "Processador: ${p[20]} · ${Build.MANUFACTURER} ${Build.MODEL}" +
+                (if (Build.VERSION.SDK_INT >= 31) " (${Build.SOC_MODEL})" else "") + " · Android ${Build.VERSION.RELEASE}"
             if (auto) tBuffer.text = "automático"
         } else tSaida.text = p.joinToString(" ")
         tTeclado.text = if (nomeTeclado.isEmpty()) "Teclado: nenhum encontrado (conecte o Launchkey)" else "Teclado: $nomeTeclado · ${notas.get()} notas recebidas"
