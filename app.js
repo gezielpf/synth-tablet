@@ -3,7 +3,7 @@ import { Som } from './audio.js';
 import { Biblioteca } from './biblioteca.js';
 import { Launchkey, COR } from './launchkey.js';
 
-const VERSAO = 't1.6';
+const VERSAO = 't1.7';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------ constantes
