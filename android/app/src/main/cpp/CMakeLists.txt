@@ -9,6 +9,7 @@ foreach(opt alsa aufile dbus ipv6 jack ladspa libinstpatch libsndfile midishare 
   set(enable-${opt} OFF CACHE BOOL "" FORCE)
 endforeach()
 set(enable-threads ON CACHE BOOL "" FORCE)
+set(enable-floats ON CACHE BOOL "" FORCE)     # contas em float: mais rapido no ARM
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 # o gcem ja vem junto (o Android nao deixa o CMake procurar fora do sistema dele)
 set(GCEM_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/fluidsynth/gcem/include CACHE PATH "" FORCE)

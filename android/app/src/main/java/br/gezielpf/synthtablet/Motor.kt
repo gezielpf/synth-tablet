@@ -15,4 +15,6 @@ object Motor {
     @JvmStatic external fun silencio()
     @JvmStatic external fun buffer(rajadas: Int)
     @JvmStatic external fun info(): String
+    @JvmStatic external fun reverb(on: Boolean)
+    @JvmStatic external fun automatico(on: Boolean)
 }

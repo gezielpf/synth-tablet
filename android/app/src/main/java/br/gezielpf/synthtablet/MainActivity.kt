@@ -39,7 +39,12 @@ class MainActivity : Activity() {
     private var timbres = listOf<Triple<Int, Int, String>>()
     private var timbre = 0
     private var nomeArquivo = ""
-    private var rajadas = 2
+    private var rajadas = 4
+    private var auto = true
+    private var comReverb = true
+    private val historicoFalhas = ArrayDeque<Pair<Long, Long>>()
+    private lateinit var bAuto: Button
+    private lateinit var bReverb: Button
     private val notas = AtomicInteger(0)
     private var midi: MidiManager? = null
     private val abertos = mutableListOf<MidiDevice>()
@@ -53,8 +58,12 @@ class MainActivity : Activity() {
         val r = Motor.iniciar()
         if (r != "ok") tSaida.text = r
         val prefs = getSharedPreferences("synth", Context.MODE_PRIVATE)
-        rajadas = prefs.getInt("rajadas", 2)
+        rajadas = prefs.getInt("rajadas", 4)
+        auto = prefs.getBoolean("auto", true)
+        comReverb = prefs.getBoolean("reverb", true)
         Motor.buffer(rajadas)
+        Motor.automatico(auto)
+        Motor.reverb(comReverb)
         mostrarBuffer()
         prefs.getString("ultimo", null)?.let { caminho ->
             if (File(caminho).exists()) carregar(caminho, prefs.getInt("timbre", 0))
@@ -100,27 +109,60 @@ class MainActivity : Activity() {
                 botao("Som ▶") { trocarTimbre(1) }, botao("Tocar acorde de teste") { acordeTeste() }, botao("Silêncio") { Motor.silencio() }))
             addView(texto("Volume", 18f))
             addView(volume, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(linha(texto("Buffer", 18f), botao("−") { mudarBuffer(-1) }, tBuffer, botao("+") { mudarBuffer(1) }))
+            bAuto = botao("") { alternarAuto() }
+            bReverb = botao("") { alternarReverb() }
+            addView(linha(texto("Buffer", 18f), botao("−") { mudarBuffer(-1) }, tBuffer, botao("+") { mudarBuffer(1) }, bAuto, bReverb))
             addView(tSaida)
-            addView(texto("Toque bastante, com pedal. Se estalar, aumente o buffer com o +. Me conte o atraso e as falhas que aparecem aqui.", 16f, Color.rgb(142, 148, 155)))
+            addView(texto("Toque bastante, com pedal. Depois me mande uma foto desta tela tocando (a linha das falhas, da carga e da pior chamada).", 16f, Color.rgb(142, 148, 155)))
         }
         setContentView(raiz)
     }
 
-    private fun mostrarBuffer() { tBuffer.text = "$rajadas rajada(s)" }
+    private fun mostrarBuffer() {
+        tBuffer.text = if (auto) "automático" else "$rajadas rajada(s)"
+        bAuto.text = if (auto) "Automático: ligado" else "Automático: desligado"
+        bReverb.text = if (comReverb) "Reverb: ligado" else "Reverb: desligado"
+    }
 
     private fun mudarBuffer(d: Int) {
         rajadas = (rajadas + d).coerceIn(1, 16)
+        auto = false
         Motor.buffer(rajadas)
-        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putInt("rajadas", rajadas).apply()
+        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putInt("rajadas", rajadas).putBoolean("auto", false).apply()
+        historicoFalhas.clear()
+        mostrarBuffer()
+    }
+
+    private fun alternarAuto() {
+        auto = !auto
+        if (auto) Motor.automatico(true) else Motor.buffer(rajadas)
+        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putBoolean("auto", auto).apply()
+        historicoFalhas.clear()
+        mostrarBuffer()
+    }
+
+    private fun alternarReverb() {
+        comReverb = !comReverb
+        Motor.reverb(comReverb)
+        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putBoolean("reverb", comReverb).apply()
         mostrarBuffer()
     }
 
     private fun atualizar() {
         val p = Motor.info().split("|")
-        if (p.size >= 10) {
-            tSaida.text = "Saída: ${p[0]} · ${p[4]} · ${p[5]} · ${p[6]} · rajada ${p[1]} quadros, buffer ${p[2]} · " +
-                "atraso ${p[3]} ms · falhas ${p[7]} · vozes ${p[9]}" + (if (p[8] != "0") " · saída reaberta ${p[8]}x" else "")
+        if (p.size >= 14) {
+            val agora = System.currentTimeMillis()
+            val total = p[7].toLongOrNull() ?: 0
+            historicoFalhas.addLast(agora to total)
+            while (historicoFalhas.size > 1 && agora - historicoFalhas.first().first > 10_000) historicoFalhas.removeFirst()
+            val recentes = total - historicoFalhas.first().second
+            val taxaHz = p[0].substringBefore(" ").toIntOrNull() ?: 48000
+            val bufMs = (p[2].toIntOrNull() ?: 0) * 1000.0 / taxaHz
+            tSaida.text = "Saída: ${p[0]} · ${p[4]} · ${p[5]} · ${p[6]} · rajada ${p[1]} quadros · buffer ${p[2]} (" +
+                String.format("%.1f", bufMs) + " ms)${if (p[13] == "1") " automático" else ""} · atraso ${p[3]} ms\n" +
+                "Falhas nos últimos 10 s: $recentes (total $total) · carga média ${p[10]}% · pior chamada ${p[11]}% de uma rajada (${p[12]} ms) · vozes ${p[9]}" +
+                (if (p[8] != "0") " · saída reaberta ${p[8]}x" else "")
+            if (auto) tBuffer.text = "automático"
         } else tSaida.text = p.joinToString(" ")
         tTeclado.text = if (nomeTeclado.isEmpty()) "Teclado: nenhum encontrado (conecte o Launchkey)" else "Teclado: $nomeTeclado · ${notas.get()} notas recebidas"
         ui.postDelayed({ atualizar() }, 500)
