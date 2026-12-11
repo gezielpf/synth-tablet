@@ -3,7 +3,7 @@ import { Som } from './audio.js';
 import { Biblioteca } from './biblioteca.js';
 import { Launchkey, COR } from './launchkey.js';
 
-const VERSAO = 't1.3';
+const VERSAO = 't1.4';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------ constantes
@@ -602,6 +602,7 @@ function montar() {
     b.addEventListener('pointercancel', () => { memSoltou(n, true); desenharMemProgresso(n, 0); });
   });
   $('b-sons').onclick = abrirSons;
+  $('visor').addEventListener('click', salvarDiagnostico);
   $('b-config').onclick = abrirConfig;
   document.querySelectorAll('[data-fechar]').forEach((b) => { b.onclick = () => b.closest('.janela').classList.remove('aberta'); });
   document.querySelectorAll('.janela').forEach((j) => j.addEventListener('pointerdown', (e) => { if (e.target === j) j.classList.remove('aberta'); }));
@@ -662,7 +663,9 @@ function desenharAgora() {
     `<span>Atraso <b>${som.atrasoMs()} ms</b></span>` +
     `<span>Carga <b class="${(m.carga || 0) > 70 ? 'falta' : ''}">${m.carga || 0}%</b></span>` +
     (som.falhas() !== null ? `<span>Falhas <b class="${som.falhas() ? 'falta' : ''}">${som.falhas()}</b></span>` : '') +
-    `<span>Memória <b>${Math.round(som.mbUsados())} MB</b></span>`;
+    `<span>Memória <b>${Math.round(som.mbUsados())} MB</b></span>` +
+    (m.mudas ? `<span>Notas mudas <b class="falta">${m.mudas}</b></span>` : '') +
+    `<span>toque aqui ao ouvir um estalo</span>`;
   // mixer
   $('g-nome').textContent = 'Grupo ' + (E.grupo + 1) + ' de 2';
   document.querySelectorAll('.faixa').forEach((d, j) => {
@@ -815,13 +818,70 @@ async function desenharConfig() {
   $('jc-teclado').textContent = lk ? lk.descricao() + (lk.sysex ? '' : ' · sem permissão para o visor do teclado') : 'Teclado não iniciado';
   const ligadas = E.parts.map((p, i) => p.on ? FAMILIAS[i].curto + (p.som ? '' : ' (som de teste)') + (carregandoParte.has(i) ? ' (carregando)' : '') : null).filter(Boolean);
   const m = som.medidor;
-  $('jc-som').textContent = `Som ${som.ctx ? som.ctx.state : 'desligado'}${som.relatos ? '' : ' (motor sem resposta)'} · ${som.ctx ? som.ctx.sampleRate : 0} Hz · famílias ligadas: ${ligadas.join(', ') || 'nenhuma'} · vozes agora ${m.vozes}, pico ${m.picoVozes} · arquivos na memória: ${[...som.bancos.keys()].join(', ') || 'nenhum'}`;
+  $('jc-som').textContent = `Som ${som.ctx ? som.ctx.state : 'desligado'}${som.relatos ? '' : ' (motor sem resposta)'} · ${som.ctx ? som.ctx.sampleRate : 0} Hz · famílias ligadas: ${ligadas.join(', ') || 'nenhuma'} · vozes agora ${m.vozes}, pico ${m.picoVozes} · arquivos na memória: ${[...som.bancos.keys()].join(', ') || 'nenhum'}${m.mudas ? ` · notas mudas: ${m.mudas} (última: família ${FAMILIAS[m.ultimaMuda[0]] ? FAMILIAS[m.ultimaMuda[0]].curto : m.ultimaMuda[0]}, tecla ${nomeNota(m.ultimaMuda[1])}, força ${m.ultimaMuda[2]}: ${m.ultimaMuda[3]})` : ''}`;
   $('jc-latencia').value = E.latencia; $('jc-vozes').value = String(E.maxVozes); $('jc-pedal').value = E.pedalModo;
   const e = await bib.espaco();
   $('jc-guardar').textContent = e.permanente ? 'Garantido: o Android não apaga os sons sozinho.' : 'Ainda não garantido: se faltar espaço, o Android pode apagar os sons. Instalar como app costuma resolver.';
   $('jc-permanente').hidden = e.permanente;
   $('jc-versao').textContent = 'Synth Tablet ' + VERSAO + ' · atraso medido ' + som.atrasoMs() + ' ms';
   $('jc-instalar').onclick = async () => { if (convite) { convite.prompt(); convite = null; $('jc-instalar').hidden = true; } };
+}
+
+// ------------------------------------------------------------ diagnostico (toque no visor ao ouvir um estalo)
+const registroMidi = [], registroFalhas = [];
+function registrar(porta, st, d1, d2) {
+  if (registroMidi.length > 4000) registroMidi.splice(0, 1000);
+  registroMidi.push([som.ctx ? Math.round(som.ctx.currentTime * som.ctx.sampleRate) : 0, porta, st, d1, d2]);
+}
+setInterval(() => {
+  if (!som.ctx) return;
+  const f = som.falhas();
+  if (registroFalhas.length > 400) registroFalhas.splice(0, 100);
+  registroFalhas.push([Math.round(som.ctx.currentTime * som.ctx.sampleRate), f, som.medidor.carga || 0, som.medidor.vozes || 0]);
+}, 250);
+let salvandoDiag = false;
+async function salvarDiagnostico() {
+  if (salvandoDiag || !som.ctx) return;
+  salvandoDiag = true;
+  aviso('Diagnóstico', 'salvando os últimos 30 s…', 4000);
+  try {
+    const d = await som.pedirDiagnostico();
+    const info = {
+      versao: VERSAO, quando: new Date().toISOString(), navegador: navigator.userAgent, taxa: som.ctx.sampleRate,
+      atraso: { base: som.ctx.baseLatency, saida: som.ctx.outputLatency, modo: E.latencia },
+      fimFrame: d.fimFrame, mudas: d.mudas, notas: d.notas, midi: registroMidi, falhas: registroFalhas,
+      blocoMs: Array.from(d.ms, (x) => Math.round(x * 100) / 100), blocoVozes: Array.from(d.vz),
+      estado: { parts: E.parts, params: E.params, maxVozes: E.maxVozes, pedalModo: E.pedalModo, split: E.split },
+      arquivos: bib.arquivos, teclado: lk ? lk.descricao() : '',
+    };
+    const blob = wav(d.L, d.R, som.ctx.sampleRate, JSON.stringify(info));
+    const nome = 'diagnostico-' + new Date().toTimeString().slice(0, 8).replace(/:/g, '-') + '.wav';
+    const arq = new File([blob], nome, { type: 'audio/wav' });
+    let enviado = false;
+    try { if (navigator.canShare && navigator.canShare({ files: [arq] })) { await navigator.share({ files: [arq], title: nome }); enviado = true; } } catch (e) {}
+    if (!enviado) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; document.body.appendChild(a); a.click(); a.remove(); }
+    aviso('Diagnóstico salvo', nome, 4000);
+  } catch (e) { aviso('Diagnóstico', 'não salvou: ' + (e.message || e), 4000); }
+  salvandoDiag = false;
+}
+function wav(L, R, taxa, texto) {
+  const n = L.length, dados = n * 4;
+  const extra = new TextEncoder().encode(texto), extraLen = extra.length + (extra.length & 1);
+  const buf = new ArrayBuffer(44 + dados + 8 + extraLen), v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < 4; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, buf.byteLength - 8, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+  v.setUint32(24, taxa, true); v.setUint32(28, taxa * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, dados, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) {
+    v.setInt16(o, Math.max(-32768, Math.min(32767, Math.round(L[i] * 32767))), true);
+    v.setInt16(o + 2, Math.max(-32768, Math.min(32767, Math.round(R[i] * 32767))), true);
+    o += 4;
+  }
+  str(o, 'diag'); v.setUint32(o + 4, extra.length, true);
+  new Uint8Array(buf, o + 8, extra.length).set(extra);
+  return new Blob([buf], { type: 'audio/wav' });
 }
 
 // ------------------------------------------------------------ inicio
@@ -832,7 +892,7 @@ async function comecar() {
   catch (e) { $('ab-texto').innerHTML = '<span class="erro">Não consegui ligar o som: ' + (e.message || e) + '</span>'; $('comecar').disabled = false; return; }
   som.aoMedir = () => desenhar();
   try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {}
-  lk = new Launchkey({ tecla: teclaMidi, daw: dawMidi, mudou: (setup) => { if (setup) { enviarKnobs(); avisoSom(); } pintar(); desenhar(); } });
+  lk = new Launchkey({ tecla: (a, b, c) => { registrar('T', a, b, c); teclaMidi(a, b, c); }, daw: (a, b, c) => { registrar('D', a, b, c); dawMidi(a, b, c); }, mudou: (setup) => { if (setup) { enviarKnobs(); avisoSom(); } pintar(); desenhar(); } });
   $('ab-texto').textContent = 'Procurando o teclado…';
   try { await lk.conectar(); } catch (e) { console.warn(e); }
   // os sons guardados abrem em segundo plano: o painel nunca fica preso nesta tela

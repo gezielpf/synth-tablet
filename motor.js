@@ -8,6 +8,7 @@
 const CANAIS = 24;
 const FADE_FIM = 256;          // amostras da gravacao usadas para sumir no fim
 const KILL_S = 0.003;          // rampa da voz sacrificada
+const DIAG_S = 30;             // segundos de som guardados para o diagnostico
 
 class Motor extends AudioWorkletProcessor {
   constructor() {
@@ -23,6 +24,11 @@ class Motor extends AudioWorkletProcessor {
     this.ordem = 0;
     this.blocos = 0; this.pico = 0; this.picoVozes = 0; this.roubos = 0; this.ms = 0;
     this.relogio = (globalThis.performance && performance.now) ? () => performance.now() : () => Date.now();
+    // diagnostico: os ultimos 30 s do som que saiu, o tempo de cada bloco e cada nota recebida
+    this.diagN = Math.floor(sampleRate * DIAG_S / 128) * 128;
+    this.diagL = new Float32Array(this.diagN); this.diagR = new Float32Array(this.diagN); this.diagPos = 0;
+    this.blocoMs = new Float32Array(this.diagN / 128); this.blocoVozes = new Uint16Array(this.diagN / 128);
+    this.notas = []; this.mudas = 0; this.ultimaMuda = null;
     this.port.onmessage = (e) => this.msg(e.data);
   }
 
@@ -45,7 +51,21 @@ class Motor extends AudioWorkletProcessor {
       case 'env': c.atk = m.atk; c.rel = m.rel; break;
       case 'max': this.maxVozes = m.v; break;
       case 'panico': this.vozes.length = 0; break;
+      case 'diag': this.despejar(); break;
     }
+  }
+
+  despejar() {
+    // devolve em ordem: o mais antigo primeiro
+    const p = this.diagPos, n = this.diagN;
+    const L = new Float32Array(n), R = new Float32Array(n);
+    L.set(this.diagL.subarray(p)); L.set(this.diagL.subarray(0, p), n - p);
+    R.set(this.diagR.subarray(p)); R.set(this.diagR.subarray(0, p), n - p);
+    const nb = n / 128, pb = p / 128;
+    const ms = new Float32Array(nb), vz = new Uint16Array(nb);
+    ms.set(this.blocoMs.subarray(pb)); ms.set(this.blocoMs.subarray(0, pb), nb - pb);
+    vz.set(this.blocoVozes.subarray(pb)); vz.set(this.blocoVozes.subarray(0, pb), nb - pb);
+    this.port.postMessage({ diag: true, L, R, ms, vz, fimFrame: currentFrame, notas: this.notas.slice(), mudas: this.mudas }, [L.buffer, R.buffer, ms.buffer, vz.buffer]);
   }
 
   roubar() {
@@ -75,9 +95,18 @@ class Motor extends AudioWorkletProcessor {
 
   on(ch, k, vel) {
     if (vel <= 0) return this.off(ch, k);
+    const antes = this.vozes.length;
+    const motivo = this.on2(ch, k, vel);
+    const nasceram = this.vozes.length - antes;
+    if (this.notas.length >= 3000) this.notas.splice(0, 1000);
+    this.notas.push([currentFrame, ch, k, vel, nasceram, motivo || '']);
+    if (!nasceram && ch < 16) { this.mudas++; this.ultimaMuda = [ch, k, vel, motivo || 'nenhuma regiao para esta tecla/forca']; }
+  }
+
+  on2(ch, k, vel) {
     const c = this.canais[ch];
     if (!c.regs) {
-      if (!c.teste) return;
+      if (!c.teste) return 'canal sem som';
       // som de teste (familia sem som escolhido)
       this.nova({ ch, k, osc: true, f: 440 * Math.pow(2, (k - 69) / 12) / sampleRate, ph: 0, lp: 0,
         g: Math.pow(vel / 127, 2) * 0.3, pl: 0.7, pr: 0.7, fase: 1, amp: 0, db: 0, t: 0, gAnt: 0,
@@ -85,11 +114,12 @@ class Motor extends AudioWorkletProcessor {
       return;
     }
     const dados = this.bancos.get(c.banco);
-    if (!dados) return;
+    if (!dados) return 'arquivo nao esta na memoria';
     const toque = ++this.ordem;
+    let foraDoArquivo = false;
     for (const r of c.regs) {
       if (k < r.k0 || k > r.k1 || vel < r.v0 || vel > r.v1) continue;
-      if (r.fim > dados.length) continue;
+      if (r.fim > dados.length) { foraDoArquivo = true; continue; }
       if (r.excl) for (const v of this.vozes) if (v.ch === ch && v.excl === r.excl && v.toque !== toque && v.fase < 6) { v.gk = v.gAnt; v.fase = 6; v.kill = 1; }
       const kk = r.nota >= 0 ? r.nota : k, vv = r.forca > 0 ? r.forca : vel;
       const semis = (kk - r.raiz) * r.escala / 100 + r.afin / 100;
@@ -102,6 +132,7 @@ class Motor extends AudioWorkletProcessor {
         sustDb: r.sustDb, solta: Math.max(0.006, r.solta) * c.rel,
         fc: r.fc, fq: r.fq, s1: 0, s2: 0, s3: 0, s4: 0 });
     }
+    return foraDoArquivo ? 'amostra fora do arquivo' : '';
   }
 
   off(ch, k) {
@@ -213,10 +244,15 @@ class Motor extends AudioWorkletProcessor {
     this.pico = pico;
     const ativas = this.vozes.length;
     if (ativas > this.picoVozes) this.picoVozes = ativas;
-    this.ms += this.relogio() - t0;
+    const dp = this.diagPos;
+    this.diagL.set(L, dp); this.diagR.set(R, dp);
+    const blocoMs = this.relogio() - t0;
+    this.blocoMs[dp / 128] = blocoMs; this.blocoVozes[dp / 128] = this.vozes.length;
+    this.diagPos = (dp + 128) % this.diagN;
+    this.ms += blocoMs;
     if (++this.blocos >= 40) {
       const carga = Math.round(this.ms / (40 * n / sampleRate * 1000) * 100);    // % do tempo disponivel
-      this.port.postMessage({ vozes: ativas, picoVozes: this.picoVozes, pico: this.pico, roubos: this.roubos, carga });
+      this.port.postMessage({ vozes: ativas, picoVozes: this.picoVozes, pico: this.pico, roubos: this.roubos, carga, mudas: this.mudas, ultimaMuda: this.ultimaMuda });
       this.blocos = 0; this.pico = 0; this.picoVozes = ativas; this.roubos = 0; this.ms = 0;
     }
     return true;
