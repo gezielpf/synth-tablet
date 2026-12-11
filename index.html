@@ -35,6 +35,24 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--ambar);outline
   box-shadow:inset 0 0 0 1px rgba(255,180,74,.15),inset 0 8px 30px rgba(0,0,0,.6);display:grid;grid-template-rows:auto 1fr auto;min-width:0}
 #v-l1{display:flex;justify-content:space-between;gap:12px;font-size:17px;opacity:.85}
 #v-acorde{font-size:30px;opacity:1}
+#v-l1 .dir{display:flex;align-items:center;gap:14px}
+#b-virtual{font-family:system-ui,sans-serif;font-size:15px;min-height:36px;padding:0 14px;color:var(--serigrafia);background:#2a2410;border-color:var(--ambar)}
+/* ---- teclado na tela */
+#virtual{position:absolute;inset:0;z-index:5;border-radius:18px;padding:18px 22px 16px;display:none;grid-template-rows:auto 1fr auto;gap:14px;
+  background:linear-gradient(180deg,var(--corpo-alto),var(--corpo) 30%,var(--corpo-fundo))}
+#virtual.aberto{display:grid}
+#vt-barra{display:flex;align-items:center;gap:10px}
+#vt-info{flex:1;min-width:0;background:var(--vidro);border-radius:10px;padding:8px 16px;font-family:var(--visor);color:var(--ambar);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#vt-info b{font-weight:400;opacity:.8;margin-right:14px} #vt-som{font-size:22px}
+#vt-oit{min-width:84px;text-align:center;font-family:var(--visor);color:var(--ambar);font-weight:400}
+#vt-teclas{position:relative;touch-action:none;user-select:none;-webkit-user-select:none;border-radius:10px;overflow:hidden;background:#08090b;padding:6px 6px 0}
+#vt-teclas .b{position:absolute;top:0;bottom:0;background:linear-gradient(180deg,#e9e4d6,#fbf8ef 85%,#d8d2c2);border-radius:0 0 8px 8px;
+  box-shadow:inset -1px 0 0 #9a958a,inset 0 -6px 0 #cfc8b6}
+#vt-teclas .p{position:absolute;top:0;height:60%;z-index:2;background:linear-gradient(180deg,#2a2d33,#14161a);border-radius:0 0 6px 6px;
+  box-shadow:inset 0 -5px 0 #050607,0 2px 3px rgba(0,0,0,.5)}
+#vt-teclas .b.on{background:linear-gradient(180deg,#f0c77d,#f7dca8)} #vt-teclas .p.on{background:linear-gradient(180deg,#b07a1c,#6e4a0e)}
+#vt-teclas .b span{position:absolute;bottom:14px;left:0;right:0;text-align:center;font-size:14px;color:#6c675c}
+#vt-dica{font-size:14px;color:var(--fraca)}
 #v-som{font-size:34px;letter-spacing:.02em;align-self:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #v-estado{display:flex;gap:16px;overflow:hidden;font-size:13px;color:var(--ambar-fraco);contain:content;will-change:transform}
 #v-estado span{white-space:nowrap} #v-estado b{font-weight:400;color:var(--ambar)} #v-estado b.falta{color:#ff6b5e}
@@ -146,7 +164,7 @@ html.nativo .so-web{display:none!important}
 <div id="palco">
   <div id="topo">
     <div id="visor">
-      <div id="v-l1"><span id="v-familia">-</span><span id="v-acorde"></span></div>
+      <div id="v-l1"><span id="v-familia">-</span><span class="dir"><span id="v-acorde"></span><button class="botao" id="b-virtual" hidden>Teclado na tela</button></span></div>
       <div id="v-som">-</div>
       <div id="v-estado"></div>
     </div>
@@ -194,6 +212,18 @@ html.nativo .so-web{display:none!important}
     <div id="dica">Memórias: toque chama, 3 s segurando grava, 10 s apaga.</div>
     <div id="bloco-div"><button class="botao" id="b-dividir">Dividir</button><button class="botao" id="b-ponto" aria-label="Ponto de divisão">C4</button></div>
     <div id="bloco-metro"><button class="botao" id="b-metro">Metrônomo</button><input id="bpm" type="number" min="40" max="240" inputmode="numeric" aria-label="Andamento em BPM"><button class="botao so-nativo" id="b-gravar">● Gravar</button></div>
+  </div>
+  <div id="virtual" role="dialog" aria-label="Teclado na tela">
+    <div id="vt-barra">
+      <div id="vt-info"><b id="vt-fam">Piano</b><span id="vt-som">-</span></div>
+      <button class="botao" id="vt-som-ant">◀ Som</button><button class="botao" id="vt-som-prox">Som ▶</button>
+      <button class="botao" id="vt-oit-menos" aria-label="Uma oitava abaixo">− Oitava</button><b id="vt-oit">C3</b><button class="botao" id="vt-oit-mais" aria-label="Uma oitava acima">Oitava +</button>
+      <button class="botao" id="vt-pedal">Pedal</button>
+      <button class="botao alerta" id="vt-silencio">Silêncio</button>
+      <button class="botao ligado" id="vt-fechar">Voltar ao painel</button>
+    </div>
+    <div id="vt-teclas"></div>
+    <div id="vt-dica">Toque mais embaixo na tecla para tocar mais forte. Dá para deslizar o dedo pelas teclas. O Pedal segura as notas como o pedal de sustentação.</div>
   </div>
 </div>
 

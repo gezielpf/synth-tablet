@@ -179,6 +179,8 @@ class MainActivity : Activity(), Teclado.Ouvinte {
             if (a.size >= 16 && b.size >= 16) Motor.rota(a, b, divisao, ponto, pedalModo)
         }
         @JavascriptInterface fun esperarPonto(on: Boolean) = Motor.esperarPonto(on)
+        // teclado na tela: mesmo caminho das teclas do controlador
+        @JavascriptInterface fun tecla(st: Int, d1: Int, d2: Int): Int = Motor.teclas(st, d1, d2)
         @JavascriptInterface fun testar(k: Int) {
             Motor.teclas(0x90, k, 100)
             ui.postDelayed({ Motor.teclas(0x80, k, 0) }, 600)

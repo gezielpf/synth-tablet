@@ -78,7 +78,7 @@ function carregarEstado() {
     const s = JSON.parse(localStorage.getItem(CHAVE) || 'null');
     if (!s) return;
     if (Array.isArray(s.parts)) s.parts.forEach((p, i) => { if (E.parts[i]) Object.assign(E.parts[i], p); });
-    for (const k of ['sel', 'grupo', 'geral', 'paginaKnobs', 'pedalModo', 'maxVozes', 'latencia', 'aba', 'memAtual']) if (s[k] !== undefined) E[k] = s[k];
+    for (const k of ['sel', 'grupo', 'geral', 'paginaKnobs', 'pedalModo', 'maxVozes', 'latencia', 'aba', 'memAtual', 'vtBase']) if (s[k] !== undefined) E[k] = s[k];
     if (s.params) Object.assign(E.params, s.params);
     if (s.split) Object.assign(E.split, s.split);
     if (s.nativo) Object.assign(E.nativo, s.nativo);
@@ -91,6 +91,7 @@ function carregarEstado() {
 let tSalvar = 0;
 function salvarJa() {
   clearTimeout(tSalvar);
+  E.vtBase = vt.base;
   const s = { ...E, fundo: { tom: E.fundo.tom, som: E.fundo.som }, metro: undefined };
   try { localStorage.setItem(CHAVE, JSON.stringify(s)); } catch (e) {}
 }
@@ -530,6 +531,107 @@ function alternarGravar() {
   desenhar(); pintar();
 }
 
+// ------------------------------------------------------------ teclado na tela (para tocar sem o controlador)
+const vt = { aberto: false, base: 48, dedos: new Map(), contagem: new Map(), pedal: false };
+const PRETAS = new Set([1, 3, 6, 8, 10]);
+function vtTecla(k, v) {
+  if (NATIVO) {
+    const r = window.Nativo.tecla(0x90, k, v);
+    if (r >= 1000) { window.nativoPonto(r - 1000); return; }
+    apertadas.add(k); desenharAcorde();
+  } else noteOn(k, v);
+}
+function vtSolta(k) {
+  if (NATIVO) { window.Nativo.tecla(0x80, k, 0); apertadas.delete(k); desenharAcorde(); }
+  else noteOff(k);
+}
+function vtPedal(on) {
+  vt.pedal = on;
+  if (NATIVO) window.Nativo.tecla(0xB0, 64, on ? 127 : 0); else setPedal(on);
+  $('vt-pedal').classList.toggle('ligado', on);
+}
+function vtApertar(k, v) {
+  const n = vt.contagem.get(k) || 0;
+  vt.contagem.set(k, n + 1);
+  if (n === 0) { vtTecla(k, v); const el = $('vt-teclas').querySelector(`[data-k="${k}"]`); if (el) el.classList.add('on'); }
+}
+function vtSoltar(k) {
+  const n = (vt.contagem.get(k) || 0) - 1;
+  if (n > 0) { vt.contagem.set(k, n); return; }
+  vt.contagem.delete(k);
+  vtSolta(k);
+  const el = $('vt-teclas').querySelector(`[data-k="${k}"]`); if (el) el.classList.remove('on');
+}
+function vtSoltarTudo() { for (const k of [...vt.contagem.keys()]) { vt.contagem.set(k, 1); vtSoltar(k); } vt.dedos.clear(); }
+function vtDesenharTeclas() {
+  const area = $('vt-teclas');
+  area.textContent = '';
+  const brancas = [];
+  for (let k = vt.base; k <= vt.base + 24; k++) if (!PRETAS.has(k % 12)) brancas.push(k);
+  const w = 100 / brancas.length;
+  brancas.forEach((k, i) => {
+    const d = document.createElement('div'); d.className = 'b'; d.dataset.k = k;
+    d.style.left = `calc(${i * w}% + 2px)`; d.style.width = `calc(${w}% - 4px)`;
+    if (k % 12 === 0) { const sp = document.createElement('span'); sp.textContent = nomeNota(k); d.appendChild(sp); }
+    area.appendChild(d);
+    if (k < vt.base + 24 && PRETAS.has((k + 1) % 12)) {
+      const p = document.createElement('div'); p.className = 'p'; p.dataset.k = k + 1;
+      p.style.left = `calc(${(i + 1) * w - w * 0.3}%)`; p.style.width = `calc(${w * 0.6}%)`;
+      area.appendChild(p);
+    }
+  });
+  for (const k of vt.contagem.keys()) { const el = area.querySelector(`[data-k="${k}"]`); if (el) el.classList.add('on'); }
+  $('vt-oit').textContent = nomeNota(vt.base) + '–' + nomeNota(vt.base + 24);
+}
+function vtTeclaEm(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el || !el.dataset || el.dataset.k === undefined) return null;
+  const r = el.getBoundingClientRect();
+  const f = Math.max(0, Math.min(1, (y - r.top) / r.height));
+  return { k: +el.dataset.k, v: Math.round(45 + 82 * Math.min(1, f * 1.1)) };
+}
+function vtMontar() {
+  const area = $('vt-teclas');
+  area.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const t = vtTeclaEm(e.clientX, e.clientY);
+    if (!t) return;
+    vt.dedos.set(e.pointerId, t.k); vtApertar(t.k, t.v);
+  });
+  area.addEventListener('pointermove', (e) => {
+    if (!vt.dedos.has(e.pointerId)) return;
+    const t = vtTeclaEm(e.clientX, e.clientY), ant = vt.dedos.get(e.pointerId);
+    if (!t || t.k === ant) return;
+    vtSoltar(ant); vt.dedos.set(e.pointerId, t.k); vtApertar(t.k, t.v);
+  });
+  const fim = (e) => { const k = vt.dedos.get(e.pointerId); if (k === undefined) return; vt.dedos.delete(e.pointerId); vtSoltar(k); };
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) area.addEventListener(ev, fim);
+  $('vt-oit-menos').onclick = () => { vtSoltarTudo(); vt.base = Math.max(24, vt.base - 12); vtDesenharTeclas(); salvar(); };
+  $('vt-oit-mais').onclick = () => { vtSoltarTudo(); vt.base = Math.min(84, vt.base + 12); vtDesenharTeclas(); salvar(); };
+  $('vt-pedal').onclick = () => vtPedal(!vt.pedal);
+  $('vt-silencio').onclick = () => { vtSoltarTudo(); vtPedal(false); silencio(); };
+  $('vt-fechar').onclick = () => abrirVirtual(false);
+  $('vt-som-ant').onclick = () => vtTrocarSom(-1);
+  $('vt-som-prox').onclick = () => vtTrocarSom(1);
+  $('b-virtual').onclick = (e) => { e.stopPropagation(); abrirVirtual(true); };
+}
+function vtTrocarSom(d) {
+  const vs = variacoes(E.sel);
+  if (!vs.length) { aviso('Sem sons', 'toque em Sons e adicione'); return; }
+  const p = E.parts[E.sel];
+  let i = vs.findIndex((v) => mesmoSom(v, p.som));
+  i = ((i < 0 ? (d > 0 ? -1 : 0) : i) + d + vs.length) % vs.length;
+  p.pagina = Math.floor(i / 16);
+  escolherVariacao(i);
+}
+function abrirVirtual(on) {
+  if (!on) { vtSoltarTudo(); if (vt.pedal) vtPedal(false); }
+  vt.aberto = on;
+  if (on) { if (E.vtBase) vt.base = E.vtBase; vtDesenharTeclas(); }
+  $('virtual').classList.toggle('aberto', on);
+  desenhar();
+}
+
 // ------------------------------------------------------------ Launchkey (porta DAW)
 function dawMidi(st, d1, d2) {
   const tipo = st & 0xF0, ch = st & 0x0F;
@@ -708,6 +810,7 @@ function montar() {
     b.addEventListener('pointercancel', () => { memSoltou(n, true); desenharMemProgresso(n, 0); });
   });
   $('b-sons').onclick = abrirSons;
+  vtMontar();
   $('visor').addEventListener('click', NATIVO ? mostrarMedidas : salvarDiagnostico);
   $('b-config').onclick = abrirConfig;
   document.querySelectorAll('[data-fechar]').forEach((b) => { b.onclick = () => b.closest('.janela').classList.remove('aberta'); });
@@ -775,6 +878,12 @@ function desenharAgora() {
     l2 = carregandoParte.has(E.sel) ? 'Carregando…' : (p.som ? nomeSom(p.som) : (NATIVO ? 'Sem som: toque em Sons e adicione' : 'Som de teste (adicione sons)'));
   }
   $('v-familia').textContent = l1; $('v-som').textContent = l2;
+  $('b-virtual').hidden = !!(lk && lk.conectado) && !vt.aberto;
+  if (vt.aberto) {
+    const ligadas = E.parts.map((q, i) => q.on ? FAMILIAS[i].curto : null).filter(Boolean);
+    $('vt-fam').textContent = ligadas.length ? ligadas.join(' + ') : 'Nenhuma família ligada';
+    $('vt-som').textContent = l2;
+  }
   atualizarEstado();
   // mixer
   $('g-nome').textContent = 'Grupo ' + (E.grupo + 1) + ' de 2';
@@ -1099,7 +1208,8 @@ async function comecar() {
   enviarKnobs(); avisoSom(); pintar(); desenhar();
   await abrindo;
   for (let i = 0; i < NP; i++) if (E.parts[i].on) await aplicarParte(i);
-  if (NATIVO && bateriaSom()) prepararBateria();
+  if (NATIVO && bateriaSom()) await prepararBateria();
+  if (!(lk && lk.conectado)) aviso('Nenhum controlador conectado', 'toque em Teclado na tela', 6000, true);
   avisoSom(); pintar(); desenhar();
   addEventListener('pagehide', () => { if (lk) lk.desligarDaw(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && som.ctx) som.ctx.resume(); });
