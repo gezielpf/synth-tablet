@@ -23,13 +23,16 @@ export async function abrirSf2(blob) {
   const cab = new DataView(await blob.slice(0, 12).arrayBuffer());
   if (texto(cab, 0, 4) !== 'RIFF' || texto(cab, 8, 4) !== 'sfbk') throw new Error('Este arquivo nao e um SF2 valido.');
   const fim = Math.min(blob.size, cab.getUint32(4, true) + 8);
-  let pos = 12, smplOff = -1, smplLen = 0, pdta = null;
+  let pos = 12, smplOff = -1, smplLen = 0, pdta = null, versao = 2;
   while (pos + 8 <= fim) {
     const h = new DataView(await blob.slice(pos, pos + 12).arrayBuffer());
     const id = texto(h, 0, 4), len = h.getUint32(4, true);
     if (id === 'LIST') {
       const tipo = texto(h, 8, 4);
-      if (tipo === 'sdta') {
+      if (tipo === 'INFO') {
+        const info = new DataView(await blob.slice(pos + 12, pos + 8 + Math.min(len, 64)).arrayBuffer());
+        if (texto(info, 0, 4) === 'ifil') versao = info.getUint16(8, true);
+      } else if (tipo === 'sdta') {
         let p = pos + 12;
         const f = pos + 8 + len;
         while (p + 8 <= f) {
@@ -44,6 +47,7 @@ export async function abrirSf2(blob) {
     }
     pos += 8 + len + (len & 1);
   }
+  if (versao >= 3) throw new Error('Arquivo SF3 (comprimido): este app so abre SF2.');
   if (!pdta || smplOff < 0) throw new Error('SF2 sem amostras ou sem tabela de timbres.');
   const ch = {};
   for (let p = 0; p + 8 <= pdta.byteLength;) {
@@ -136,13 +140,15 @@ export async function abrirSf2(blob) {
           espera: seg(33), ataque: seg(34), segura: seg(35), queda: seg(36),
           sustDb: Math.max(0, Math.min(1440, G(37))) / 10, solta: seg(38),
           excl: G(57),
+          fc: 8.176 * Math.pow(2, Math.max(1500, Math.min(13500, G(8))) / 1200),   // Hz
+          fq: 0.707 * Math.pow(10, Math.max(0, Math.min(960, G(9))) / 200),
         });
       }
     }
     return regs;
   }
   return {
-    timbres, regioes, nAmostras: amostras.length, bytesAmostras: smplLen,
+    timbres, regioes, nAmostras: amostras.length, bytesAmostras: smplLen, versao,
     lerAmostras: () => blob.slice(smplOff, smplOff + (smplLen & ~1)).arrayBuffer(),
   };
 }

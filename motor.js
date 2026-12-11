@@ -1,145 +1,210 @@
-// Motor de som: roda na linha de audio do navegador (AudioWorklet).
-const POLI = 64, CANAIS = 16;
+// Motor de som do Synth Tablet. Roda na linha de audio do navegador (AudioWorklet).
+// Recebe mensagens do app (notas, volumes, sons) e gera o som de todas as familias.
+//
+// Cuidados contra estalo, todos aprendidos no synth do notebook:
+//  - voz que chega ao fim da gravacao some em rampa curta, nunca de um corte seco;
+//  - quando falta voz, a voz sacrificada tambem some em rampa (3 ms);
+//  - nada de criar objetos dentro do laco de som.
+const CANAIS = 24;
+const FADE_FIM = 256;          // amostras da gravacao usadas para sumir no fim
+const KILL_S = 0.003;          // rampa da voz sacrificada
+
 class Motor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.bancos = new Map();            // id -> Int16Array com as amostras
+    this.bancos = new Map();
     this.canais = [];
-    for (let i = 0; i < CANAIS; i++) this.canais.push({ banco: null, regs: null, vol: 1, pedal: false, bend: 1 });
+    for (let i = 0; i < CANAIS; i++) {
+      this.canais.push({ banco: 0, regs: null, vol: 1, bend: 1, filtro: 1, q: 0, atk: 1, rel: 1, teste: false });
+    }
     this.vozes = [];
-    this.geral = 0.5; this.limite = 1; this.pico = 0; this.blocos = 0; this.ordem = 0; this.toque = 0;
+    this.maxVozes = 256;
+    this.ordem = 0;
+    this.blocos = 0; this.pico = 0; this.picoVozes = 0; this.roubos = 0;
     this.port.onmessage = (e) => this.msg(e.data);
   }
+
   msg(m) {
     const c = this.canais[m.ch | 0];
     switch (m.t) {
       case 'banco': this.bancos.set(m.id, new Int16Array(m.buf)); break;
-      case 'tirar': this.bancos.delete(m.id); for (const x of this.canais) if (x.banco === m.id) { x.banco = null; x.regs = null; } this.vozes = this.vozes.filter(v => v.banco !== m.id); break;
-      case 'timbre': c.banco = m.id; c.regs = m.regs; break;
+      case 'tirar':
+        this.bancos.delete(m.id);
+        for (let i = this.vozes.length - 1; i >= 0; i--) if (this.vozes[i].banco === m.id) this.vozes.splice(i, 1);
+        for (const x of this.canais) if (x.banco === m.id) { x.banco = 0; x.regs = null; }
+        break;
+      case 'timbre': c.banco = m.id; c.regs = m.regs; c.teste = !m.regs; break;
       case 'on': this.on(m.ch | 0, m.k, m.v); break;
       case 'off': this.off(m.ch | 0, m.k); break;
-      case 'pedal': c.pedal = !!m.v; if (!c.pedal) for (const v of this.vozes) if (v.ch === (m.ch | 0) && v.preso) { v.preso = false; v.fase = 5; } break;
+      case 'tudo-off': for (const v of this.vozes) if (v.ch === (m.ch | 0) && v.fase < 5) v.fase = 5; break;
       case 'bend': c.bend = Math.pow(2, (m.v * 2) / 12); break;
-      case 'vol': c.vol = m.v * m.v; break;
-      case 'geral': this.geral = m.v; break;
+      case 'vol': c.vol = m.v; break;
+      case 'filtro': c.filtro = m.v; c.q = m.q || 0; break;
+      case 'env': c.atk = m.atk; c.rel = m.rel; break;
+      case 'max': this.maxVozes = m.v; break;
       case 'panico': this.vozes.length = 0; break;
     }
   }
-  nova(v) {
-    if (this.vozes.length >= POLI) {
-      let j = 0;
-      for (let i = 1; i < this.vozes.length; i++) if (this.vozes[i].ordem < this.vozes[j].ordem) j = i;
-      this.vozes.splice(j, 1);
+
+  roubar() {
+    // primeiro as vozes ja soltas, das mais antigas; senao a mais antiga de todas
+    let j = -1, jSolta = -1;
+    for (let i = 0; i < this.vozes.length; i++) {
+      const v = this.vozes[i];
+      if (v.fase === 6) continue;
+      if (j < 0 || v.ordem < this.vozes[j].ordem) j = i;
+      if (v.fase === 5 && (jSolta < 0 || v.ordem < this.vozes[jSolta].ordem)) jSolta = i;
     }
+    const k = jSolta >= 0 ? jSolta : j;
+    if (k >= 0) { const v = this.vozes[k]; v.gk = v.gAnt; v.fase = 6; v.kill = 1; this.roubos++; }
+  }
+
+  ativas() {
+    let n = 0;
+    for (const v of this.vozes) if (v.fase !== 6) n++;
+    return n;
+  }
+
+  nova(v) {
+    if (this.ativas() >= this.maxVozes) this.roubar();
     v.ordem = this.ordem++;
     this.vozes.push(v);
   }
+
   on(ch, k, vel) {
     if (vel <= 0) return this.off(ch, k);
     const c = this.canais[ch];
-    for (const v of this.vozes) if (v.ch === ch && v.k === k && v.fase < 5) { v.fase = 5; v.preso = false; }
-    if (!c.regs) {     // sem timbre carregado: som de teste simples
-      this.nova({ ch, k, osc: true, f: 440 * Math.pow(2, (k - 69) / 12) / sampleRate, ph: 0, lp: 0, g: Math.pow(vel / 127, 2) * 0.35, fase: 1, amp: 0, db: 0, t: 0,
-        espera: 0, ataque: 0.004, segura: 0, queda: 0.8, sustDb: 9, solta: 0.25, pl: 0.7, pr: 0.7, preso: false });
+    if (!c.regs) {
+      if (!c.teste) return;
+      // som de teste (familia sem som escolhido)
+      this.nova({ ch, k, osc: true, f: 440 * Math.pow(2, (k - 69) / 12) / sampleRate, ph: 0, lp: 0,
+        g: Math.pow(vel / 127, 2) * 0.3, pl: 0.7, pr: 0.7, fase: 1, amp: 0, db: 0, t: 0, gAnt: 0,
+        espera: 0, ataque: 0.004, segura: 0, queda: 0.8, sustDb: 9, solta: 0.25, kill: 1, banco: 0, toque: 0 });
       return;
     }
     const dados = this.bancos.get(c.banco);
     if (!dados) return;
-    const toque = ++this.toque;
+    const toque = ++this.ordem;
     for (const r of c.regs) {
       if (k < r.k0 || k > r.k1 || vel < r.v0 || vel > r.v1) continue;
       if (r.fim > dados.length) continue;
-      if (r.excl) for (const v of this.vozes) if (v.ch === ch && v.excl === r.excl && v.toque !== toque) { v.fase = 5; v.solta = 0.02; v.preso = false; }
+      if (r.excl) for (const v of this.vozes) if (v.ch === ch && v.excl === r.excl && v.toque !== toque && v.fase < 6) { v.gk = v.gAnt; v.fase = 6; v.kill = 1; }
       const kk = r.nota >= 0 ? r.nota : k, vv = r.forca > 0 ? r.forca : vel;
       const semis = (kk - r.raiz) * r.escala / 100 + r.afin / 100;
       const a = (r.pan + 1) * Math.PI / 4;
-      this.nova({ ch, k, osc: false, banco: c.banco, d: dados, r, pos: r.ini, passo: Math.pow(2, semis / 12) * r.taxa / sampleRate,
+      this.nova({ ch, k, osc: false, banco: c.banco, d: dados, r, pos: r.ini,
+        passo: Math.pow(2, semis / 12) * r.taxa / sampleRate,
         g: Math.pow(vv / 127, 2) * Math.pow(10, -r.aten / 20), pl: Math.cos(a), pr: Math.sin(a),
-        fase: r.espera > 0 ? 0 : 1, amp: 0, db: 0, t: 0, excl: r.excl, toque,
-        espera: r.espera, ataque: r.ataque, segura: r.segura, queda: r.queda, sustDb: r.sustDb, solta: r.solta, preso: false });
+        fase: r.espera > 0 ? 0 : 1, amp: 0, db: 0, t: 0, gAnt: 0, kill: 1, toque, excl: r.excl,
+        espera: r.espera, ataque: Math.max(0.0008, r.ataque) * c.atk, segura: r.segura, queda: r.queda,
+        sustDb: r.sustDb, solta: Math.max(0.006, r.solta) * c.rel,
+        fc: r.fc, fq: r.fq, s1: 0, s2: 0, s3: 0, s4: 0 });
     }
   }
+
   off(ch, k) {
-    const c = this.canais[ch];
-    for (const v of this.vozes) {
-      if (v.ch !== ch || v.k !== k || v.fase >= 5) continue;
-      if (c.pedal) v.preso = true; else v.fase = 5;
-    }
+    for (const v of this.vozes) if (v.ch === ch && v.k === k && v.fase < 5) v.fase = 5;
   }
-  // envelope: devolve o ganho no fim do bloco de n amostras (0 = voz terminou)
+
+  // envelope de volume: devolve o ganho no fim do bloco; v.acabou = true quando a voz terminou
   env(v, n) {
     const dt = n / sampleRate;
     v.t += dt;
     switch (v.fase) {
-      case 0: if (v.t >= v.espera) { v.fase = 1; v.t = 0; } return 0.0000001;
+      case 0: if (v.t >= v.espera) { v.fase = 1; v.t = 0; } return 0;
       case 1:
-        v.amp = v.ataque > 0 ? Math.min(1, v.amp + dt / v.ataque) : 1;
+        v.amp = Math.min(1, v.amp + dt / v.ataque);
         if (v.amp >= 1) { v.fase = 2; v.t = 0; }
-        return Math.max(v.amp, 0.0000001);
+        return v.amp;
       case 2: if (v.t >= v.segura) v.fase = 3; return 1;
       case 3:
         v.db += v.queda > 0 ? 100 * dt / v.queda : 100;
         if (v.db >= v.sustDb) { v.db = v.sustDb; v.fase = 4; }
         break;
       case 4: break;
-      default:
-        if (v.amp < 1 && v.db === 0) { v.db = -20 * Math.log10(Math.max(v.amp, 0.00001)); v.amp = 1; }
-        v.db += 100 * dt / Math.max(v.solta, 0.005);
+      case 5:
+        if (v.amp < 1) { v.db = -20 * Math.log10(Math.max(v.amp, 0.00002)); v.amp = 1; }
+        v.db += 100 * dt / v.solta;
+        break;
+      case 6:
+        v.kill -= dt / KILL_S;
+        if (v.kill <= 0) { v.acabou = true; return 0; }
+        return v.gk * v.kill;
     }
-    if (v.db >= 96) return 0;
+    if (v.db >= 96) { v.acabou = true; return 0; }
     return Math.pow(10, -v.db / 20);
   }
+
   process(_, saidas) {
     const L = saidas[0][0], R = saidas[0][1] || saidas[0][0], n = L.length;
+    const nyq = sampleRate * 0.24;
     for (let i = this.vozes.length - 1; i >= 0; i--) {
       const v = this.vozes[i], c = this.canais[v.ch];
-      const g0 = v.gAnt === undefined ? (v.fase === 1 && v.ataque > 0 ? 0 : 1) : v.gAnt;
+      const g0 = v.gAnt;
       const g1 = this.env(v, n);
-      let vivo = g1 > 0;
-      const base = v.g * c.vol, dg = (g1 - g0) / n;
-      let g = g0;
+      const base = v.g * c.vol;
+      const dg = (g1 - g0) / n;
+      let g = g0, vivo = true;
       if (v.osc) {
-        const f = v.f * c.bend, corte = Math.min(0.5, v.f * 9);
+        const f = v.f * c.bend;
+        let ph = v.ph, lp = v.lp;
+        const corte = Math.min(0.5, v.f * 9);
         for (let j = 0; j < n; j++) {
-          v.ph += f; if (v.ph >= 1) v.ph -= 1;
-          v.lp += corte * ((2 * v.ph - 1) - v.lp);
-          const s = v.lp * base * g; g += dg;
+          ph += f; if (ph >= 1) ph -= 1;
+          lp += corte * ((2 * ph - 1) - lp);
+          const s = lp * base * g; g += dg;
           L[j] += s * v.pl; R[j] += s * v.pr;
         }
+        v.ph = ph; v.lp = lp;
       } else {
         const d = v.d, r = v.r, passo = v.passo * c.bend;
         const laco = r.laco === 1 || (r.laco === 3 && v.fase < 5);
-        const tam = r.lf - r.li, ult = r.fim - 1;
+        const li = r.li, lf = r.lf, tam = lf - li, ult = r.fim - 1, fadeIni = ult - FADE_FIM;
+        // filtro passa-baixa (2 polos, Chamberlin) quando o som ou o knob Filtro pedem
+        let fc = v.fc * c.filtro;
+        const usaFiltro = fc < 11500;
+        let F = 0, Q = 1, s1 = v.s1, s2 = v.s2;
+        if (usaFiltro) {
+          fc = Math.max(30, Math.min(nyq, fc));
+          F = 2 * Math.sin(Math.PI * fc / (sampleRate * 2));   // 2x sobreamostrado: estavel ate ~12 kHz
+          Q = 1 / Math.max(0.5, v.fq * Math.pow(10, c.q / 20));
+        }
+        const pl = v.pl * base, pr = v.pr * base;
         let pos = v.pos;
         for (let j = 0; j < n; j++) {
-          if (laco) { if (pos >= r.lf) pos -= tam * Math.floor((pos - r.li) / tam); }
+          if (laco) { if (pos >= lf) pos -= tam * Math.floor((pos - li) / tam); }
           else if (pos >= ult) { vivo = false; break; }
           const p0 = pos | 0, fr = pos - p0;
           let p1 = p0 + 1;
-          if (laco && p1 >= r.lf) p1 = r.li;
-          const s = (d[p0] + (d[p1] - d[p0]) * fr) * 0.000030517578125 * base * g;
-          g += dg;
-          L[j] += s * v.pl; R[j] += s * v.pr;
+          if (laco && p1 >= lf) p1 = li;
+          let s = (d[p0] + (d[p1] - d[p0]) * fr) * 0.000030517578125;
+          if (!laco && pos > fadeIni) s *= (ult - pos) / FADE_FIM;
+          if (usaFiltro) {
+            for (let o = 0; o < 2; o++) { s2 += F * s1; const hp = s - s2 - Q * s1; s1 += F * hp; }
+            s = s2;
+          }
+          s *= g; g += dg;
+          L[j] += s * pl; R[j] += s * pr;
           pos += passo;
         }
         v.pos = pos;
+        if (usaFiltro) {
+          if (!(Math.abs(s1) < 1e6 && Math.abs(s2) < 1e6)) { s1 = 0; s2 = 0; }   // nunca explode
+          v.s1 = s1; v.s2 = s2;
+        }
       }
       v.gAnt = g1;
-      if (!vivo) this.vozes.splice(i, 1);
+      if (!vivo || v.acabou) this.vozes.splice(i, 1);
     }
-    // volume geral + limitador suave (abaixa o ganho em vez de cortar o som)
-    let pico = 0;
-    for (let j = 0; j < n; j++) {
-      L[j] *= this.geral; if (R !== L) R[j] *= this.geral;
-      const a = Math.max(Math.abs(L[j]), Math.abs(R[j])); if (a > pico) pico = a;
+    let pico = this.pico;
+    for (let j = 0; j < n; j++) { const a = Math.abs(L[j]); if (a > pico) pico = a; }
+    this.pico = pico;
+    const ativas = this.vozes.length;
+    if (ativas > this.picoVozes) this.picoVozes = ativas;
+    if (++this.blocos >= 40) {
+      this.port.postMessage({ vozes: ativas, picoVozes: this.picoVozes, pico: this.pico, roubos: this.roubos });
+      this.blocos = 0; this.pico = 0; this.picoVozes = ativas; this.roubos = 0;
     }
-    const alvo = pico > 0.95 ? 0.95 / pico : 1;
-    const novo = alvo < this.limite ? alvo : this.limite + (alvo - this.limite) * 0.02;
-    const dl = (novo - this.limite) / n; let lim = this.limite;
-    for (let j = 0; j < n; j++) { lim += dl; L[j] *= lim; if (R !== L) R[j] *= lim; }
-    this.limite = novo;
-    if (pico > this.pico) this.pico = pico;
-    if (++this.blocos >= 30) { this.port.postMessage({ vozes: this.vozes.length, pico: this.pico }); this.blocos = 0; this.pico = 0; }
     return true;
   }
 }

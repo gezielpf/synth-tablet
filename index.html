@@ -2,108 +2,217 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#16181d">
-<title>Synth Tablet - teste</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#16191d">
+<title>Synth Tablet</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icone-192.png">
-<link rel="apple-touch-icon" href="icone-192.png">
 <style>
-:root{--fundo:#16181d;--chapa:#22252c;--borda:#343842;--texto:#e9e6df;--fraco:#9a9ca3;--ambar:#ffb43a;--visor:#120d04;--ok:#62d08a;--erro:#ff6b5e}
+:root{
+  --corpo:#22262b; --corpo-alto:#2c3138; --corpo-fundo:#16191d; --vinco:#0d0f12;
+  --serigrafia:#ece5d3; --fraca:#8e949b; --vidro:#0a0c0f; --ambar:#ffb44a; --ambar-fraco:#7a5a2a;
+  --visor:"Roboto Mono","Cascadia Mono",ui-monospace,monospace;
+  --legenda:"Roboto Condensed","Roboto",system-ui,sans-serif;
+}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--fundo);color:var(--texto);font:17px/1.45 system-ui,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
-body{padding:18px max(18px,env(safe-area-inset-right)) 40px max(18px,env(safe-area-inset-left))}
-header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
-header img{width:52px;height:52px;border-radius:12px}
-h1{font-size:26px;margin:0;font-weight:650;letter-spacing:-.01em}
-header p{margin:0;color:var(--fraco)}
-#versao{margin-left:auto;color:var(--fraco);font-size:14px}
-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:16px;align-items:start}
-section{background:var(--chapa);border:1px solid var(--borda);border-radius:14px;padding:18px}
-h2{font-size:19px;margin:0 0 4px;display:flex;align-items:center;gap:10px}
-h2 .n{width:30px;height:30px;border-radius:50%;background:var(--visor);color:var(--ambar);display:grid;place-items:center;font-size:16px;flex:none}
-h2 .luz{margin-left:auto;width:14px;height:14px;border-radius:50%;background:#4a4d55;flex:none}
-h2 .luz.ok{background:var(--ok);box-shadow:0 0 10px var(--ok)}
-h2 .luz.erro{background:var(--erro);box-shadow:0 0 10px var(--erro)}
-section>p{margin:0 0 12px;color:var(--fraco);font-size:15.5px}
-button,select,label.arq{font:inherit;color:var(--texto);background:#30343d;border:1px solid #474c58;border-radius:10px;padding:13px 18px;min-height:52px;cursor:pointer}
-button:active{background:#3c414c}
-button.forte{background:var(--ambar);border-color:var(--ambar);color:#201400;font-weight:650}
-button:disabled{opacity:.45}
-button:focus-visible,select:focus-visible,label.arq:focus-within{outline:3px solid var(--ambar);outline-offset:2px}
-.linha{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.visor{background:var(--visor);color:var(--ambar);border-radius:10px;padding:12px 14px;font:15px/1.5 ui-monospace,Consolas,monospace;margin-top:12px;white-space:pre-wrap;word-break:break-word;min-height:50px}
-.visor.erro{color:var(--erro)}
-.notas{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin-top:12px}
-.notas button{padding:0;min-height:64px;touch-action:none}
-.notas button.on{background:var(--ambar);color:#201400}
-.medidor{height:10px;background:var(--visor);border-radius:5px;overflow:hidden;margin-top:12px}
-.medidor i{display:block;height:100%;width:0;background:var(--ambar)}
-label.arq{display:inline-flex;align-items:center}
-label.arq input{position:absolute;opacity:0;width:1px;height:1px}
-ul{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
-li{display:flex;gap:8px;align-items:center;background:#1b1e24;border-radius:10px;padding:8px 8px 8px 14px}
-li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-li small{color:var(--fraco)}
-li button{min-height:44px;padding:8px 14px}
-select{width:100%;margin-top:10px}
-input[type=range]{width:100%;accent-color:var(--ambar);height:40px}
-ol{margin:0;padding-left:22px;color:var(--fraco);font-size:15.5px}
-ol li{display:list-item;background:none;padding:2px 0;border-radius:0}
+html,body{margin:0;height:100%;background:var(--corpo-fundo);overflow:hidden;touch-action:none}
+body{font-family:var(--legenda);color:var(--serigrafia);user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+button:focus-visible,select:focus-visible{outline:2px solid var(--ambar);outline-offset:2px}
+#palco{position:absolute;left:50%;top:50%;width:1280px;height:800px;transform-origin:center center;
+  background:linear-gradient(180deg,var(--corpo-alto),var(--corpo) 30%,var(--corpo-fundo));border-radius:18px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.07);display:grid;grid-template-rows:150px 1fr 104px;padding:18px 22px 16px;gap:14px}
+.legenda{font-size:14px;color:var(--fraca);font-stretch:condensed}
+.botao{background:#14171a;border:1px solid #33383f;border-radius:8px;min-height:46px;padding:0 16px;font-size:16px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 2px 0 #08090b}
+.botao:active{transform:translateY(1px)}
+.botao.ligado{background:var(--serigrafia);color:#101214;border-color:var(--serigrafia)}
+.botao.alerta{border-color:#8c2a23;color:#ffb3a8}
+
+/* ---- topo: visor + botoes */
+#topo{display:grid;grid-template-columns:1fr auto;gap:18px;align-items:stretch}
+#visor{background:var(--vidro);border-radius:12px;padding:14px 20px;font-family:var(--visor);color:var(--ambar);
+  box-shadow:inset 0 0 0 1px rgba(255,180,74,.15),inset 0 8px 30px rgba(0,0,0,.6);display:grid;grid-template-rows:auto 1fr auto;min-width:0}
+#v-l1{display:flex;justify-content:space-between;gap:12px;font-size:17px;opacity:.85}
+#v-acorde{font-size:30px;opacity:1}
+#v-som{font-size:34px;letter-spacing:.02em;align-self:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#v-estado{display:flex;gap:28px;font-size:13px;color:var(--ambar-fraco)}
+#v-estado b{font-weight:400;color:var(--ambar)} #v-estado b.falta{color:#ff6b5e}
+#lado-topo{display:grid;grid-template-columns:repeat(2,150px);gap:10px;align-content:stretch}
+#lado-topo .botao{min-height:0}
+
+/* ---- meio: mixer | pads */
+#meio{display:grid;grid-template-columns:600px 1fr;gap:22px;min-height:0}
+#mixer{display:grid;grid-template-rows:40px 1fr;gap:8px;min-height:0}
+#grupo{display:grid;grid-template-columns:110px 1fr 110px;align-items:center;gap:10px}
+#grupo b{text-align:center;font-size:17px;font-weight:600}
+#grupo .botao{min-height:38px}
+#faixas{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;min-height:0}
+.faixa{display:grid;grid-template-rows:1fr 46px 20px 24px;justify-items:center;gap:4px;min-height:0}
+.fader{position:relative;width:54px;height:100%;border-radius:8px;background:none;border:0;padding:0;touch-action:none}
+.fader::before{content:"";position:absolute;left:50%;top:14px;bottom:14px;width:6px;margin-left:-3px;border-radius:3px;background:#07080a;box-shadow:inset 0 0 0 1px #2c3036}
+.fader .cursor{position:absolute;left:50%;width:44px;height:28px;margin:-14px 0 0 -22px;border-radius:4px;
+  background:linear-gradient(180deg,#e7e2d6,#b9b3a6);box-shadow:0 3px 6px rgba(0,0,0,.6),inset 0 -2px 0 rgba(0,0,0,.25);pointer-events:none}
+.fader .cursor::after{content:"";position:absolute;left:6px;right:6px;top:13px;height:2px;background:#555}
+.fader .num{position:absolute;left:0;right:0;bottom:-2px;text-align:center;font-family:var(--visor);font-size:11px;color:var(--ambar);opacity:0;transition:opacity .2s}
+.fader.mexendo .num{opacity:1}
+.fam{width:54px;height:46px;border-radius:8px;background:#14171a;border:1px solid #33383f;position:relative;box-shadow:0 2px 0 #08090b}
+.fam::after{content:"";position:absolute;left:10px;right:10px;top:50%;height:5px;margin-top:-2.5px;border-radius:3px;background:#262a2f}
+.fam.ligada::after{background:var(--cor);box-shadow:0 0 10px var(--cor)}
+.fam.sel{border-color:var(--serigrafia)}
+.fam.segurando{animation:segura .45s linear}
+@keyframes segura{to{border-color:#ff6b5e}}
+.faixa .rot{font-size:14px;color:var(--fraca);white-space:nowrap}
+.faixa.ligada .rot{color:var(--serigrafia)}
+.mao{font-family:var(--visor);font-size:12px;background:none;border:1px solid rgba(236,229,211,.35);border-radius:4px;padding:1px 6px;visibility:hidden}
+
+#direita{display:grid;grid-template-rows:118px 40px 1fr;gap:10px;min-height:0}
+#knobs-cab{display:flex;justify-content:space-between;align-items:center}
+#knobs{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
+.knob{display:grid;justify-items:center;gap:3px;background:none;border:0;padding:0;touch-action:none}
+.knob .disco{width:52px;height:52px;border-radius:50%;background:radial-gradient(circle at 50% 35%,#3a3f46,#15181b 70%);
+  box-shadow:0 3px 6px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.1);position:relative}
+.knob .disco i{position:absolute;left:50%;top:50%;width:3px;height:20px;margin:-22px 0 0 -1.5px;border-radius:2px;background:var(--serigrafia);transform-origin:50% 22px}
+.knob .nome{font-size:13.5px} .knob .val{font-family:var(--visor);font-size:11.5px;color:var(--ambar)}
+.knob.vazio{visibility:hidden}
+#abas{display:flex;gap:8px;align-items:center}
+#abas .botao{min-height:38px}
+#abas .legenda{margin-left:auto}
+#pads-area{display:grid;grid-template-columns:52px 1fr;gap:10px;min-height:0}
+#setas{display:grid;grid-template-rows:1fr 1fr;gap:10px}
+#setas .botao{padding:0;font-size:20px}
+#pads{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:1fr 1fr;gap:8px;min-height:0}
+.pad{border-radius:8px;border:0;background:#223a7a;color:#fff;font-size:13px;line-height:1.2;text-align:left;padding:6px 7px;
+  display:flex;align-items:flex-end;overflow:hidden;overflow-wrap:anywhere;box-shadow:inset 0 -3px 0 rgba(0,0,0,.25);touch-action:none}
+.pad.sel{background:var(--serigrafia)!important;color:#101214}
+.pad.vazio{background:#1b1e22!important;color:var(--fraca)}
+.pad.bate{filter:brightness(1.6)}
+#pads-rodape{display:none;grid-column:1/3;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;font-size:15px}
+#pads-rodape.visivel{display:grid}
+#pads-rodape select{font:inherit;font-size:15px;color:var(--serigrafia);background:#14171a;border:1px solid #33383f;border-radius:8px;padding:6px 8px;min-width:0}
+input[type=range]{accent-color:var(--ambar);width:100%;height:32px}
+#pads-area.com-rodape{grid-template-rows:1fr auto}
+
+/* ---- base: memorias, divisao, metronomo */
+#base{display:grid;grid-template-columns:repeat(4,96px) 1fr auto auto;gap:10px;align-items:stretch}
+.mem{position:relative;overflow:hidden;font-size:15px}
+.mem.tem{border-color:#5c6168} .mem.atual{background:#2f7d43;border-color:#3fbf63;color:#fff}
+.mem i{position:absolute;left:0;bottom:0;height:4px;width:0;background:var(--ambar)}
+#dica{align-self:center;font-size:14px;color:var(--fraca);line-height:1.3;padding:0 8px}
+#bloco-div,#bloco-metro{display:grid;grid-template-columns:auto auto;gap:8px}
+#bpm{width:74px;font-family:var(--visor);font-size:20px;text-align:center;color:var(--ambar);background:var(--vidro);border:1px solid #33383f;border-radius:8px}
+
+/* ---- janelas */
+.janela{position:fixed;inset:0;z-index:20;display:none;place-items:center;background:rgba(8,9,11,.82)}
+.janela.aberta{display:grid}
+.caixa{width:min(760px,94vw);max-height:92vh;overflow:auto;border-radius:16px;padding:24px 26px;touch-action:pan-y;
+  background:linear-gradient(180deg,var(--corpo-alto),var(--corpo));box-shadow:0 30px 80px rgba(0,0,0,.7)}
+.caixa h2{margin:0 0 6px;font-size:26px;font-weight:600}
+.caixa p{margin:0 0 14px;font-size:15.5px;line-height:1.45;color:var(--fraca)}
+.linha{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center;padding:12px 0;border-top:1px solid rgba(236,229,211,.1)}
+.linha b{display:block;font-size:16.5px;font-weight:600} .linha small{display:block;margin-top:3px;font-size:14px;line-height:1.4;color:var(--fraca)}
+.caixa select{font:inherit;font-size:15px;color:var(--serigrafia);background:#14171a;border:1px solid #3a3d45;border-radius:8px;padding:8px 10px;min-width:200px}
+.rodape{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid rgba(236,229,211,.1)}
+.arq{display:grid;grid-template-columns:1fr 210px auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid rgba(236,229,211,.1)}
+.arq .nome{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .arq small{display:block;color:var(--fraca);font-size:13.5px}
+.arq small.erro{color:#ff8b80}
+.vazio-lista{padding:22px 0;color:var(--fraca);font-size:16px;line-height:1.5}
+label.arquivo{display:inline-flex;align-items:center}
+label.arquivo input{position:absolute;opacity:0;width:1px;height:1px}
+
+/* ---- abertura */
+#abertura{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:var(--corpo-fundo)}
+#abertura .caixa{text-align:center;width:min(520px,90vw)}
+#abertura img{width:96px;height:96px;border-radius:20px}
+#abertura .botao{font-size:20px;min-height:60px;padding:0 34px;margin-top:10px;background:var(--ambar);color:#201400;border-color:var(--ambar);font-weight:600}
+#abertura .erro{color:#ff8b80}
 </style>
 </head>
 <body>
-<header>
+<div id="abertura"><div class="caixa">
   <img src="icone-192.png" alt="">
-  <div><h1>Synth Tablet</h1><p>Teste do teclado, do som e dos arquivos neste tablet</p></div>
-  <span id="versao"></span>
-</header>
-<main>
-  <section>
-    <h2><span class="n">1</span>Ligar o som<span class="luz" id="luzSom"></span></h2>
-    <p>Comece por aqui. Depois toque nos quadros abaixo para ouvir o som de teste.</p>
-    <div class="linha"><button class="forte" id="btSom">Ligar o som</button><button id="btSilencio">Silêncio</button></div>
-    <div class="notas" id="notas"></div>
-    <input type="range" id="geral" min="0" max="100" value="50" aria-label="Volume geral">
-    <div class="medidor"><i id="nivel"></i></div>
-    <div class="visor" id="visSom">Som desligado.</div>
-  </section>
+  <h2>Synth Tablet</h2>
+  <p id="ab-texto">Conecte o Launchkey pelo adaptador USB-C e toque em Começar. O Chrome vai pedir permissão para o teclado: aceite.</p>
+  <button class="botao" id="comecar">Começar</button>
+</div></div>
 
-  <section>
-    <h2><span class="n">2</span>Ligar o Launchkey<span class="luz" id="luzMidi"></span></h2>
-    <p>Conecte o teclado no tablet pelo adaptador USB-C e toque no botão. O Chrome vai pedir permissão: aceite.</p>
-    <div class="linha"><button class="forte" id="btMidi">Procurar o teclado</button><button id="btDaw" disabled>Ligar modo DAW</button></div>
-    <div class="visor" id="visMidi">Teclado ainda não procurado.</div>
-    <div class="visor" id="visMsg">Toque uma tecla, mexa um fader ou aperte um pad: o que chegar aparece aqui.</div>
-  </section>
+<div id="palco">
+  <div id="topo">
+    <div id="visor">
+      <div id="v-l1"><span id="v-familia">-</span><span id="v-acorde"></span></div>
+      <div id="v-som">-</div>
+      <div id="v-estado"></div>
+    </div>
+    <div id="lado-topo">
+      <button class="botao" id="b-sons">Sons</button>
+      <button class="botao" id="b-config">Configurações</button>
+      <button class="botao" id="b-fundo">▶ Fundo</button>
+      <button class="botao alerta" id="b-silencio">Silêncio</button>
+    </div>
+  </div>
 
-  <section>
-    <h2><span class="n">3</span>Carregar um som SF2<span class="luz" id="luzSf"></span></h2>
-    <p>Escolha um arquivo SF2 guardado no tablet. Ele fica salvo dentro do app para as próximas vezes.</p>
-    <div class="linha"><label class="arq">Escolher arquivo SF2<input type="file" id="arq" multiple></label></div>
-    <ul id="guardados"></ul>
-    <select id="timbres" hidden aria-label="Timbre"></select>
-    <div class="visor" id="visSf">Nenhum som carregado: as teclas tocam o som de teste.</div>
-  </section>
+  <div id="meio">
+    <div id="mixer">
+      <div id="grupo"><button class="botao" id="g-ant">◀ Track</button><b id="g-nome">Grupo 1 de 2</b><button class="botao" id="g-prox">Track ▶</button></div>
+      <div id="faixas"></div>
+    </div>
+    <div id="direita">
+      <div>
+        <div id="knobs-cab"><span class="legenda">Controles</span><button class="botao" id="k-pag" style="min-height:30px;font-size:14px">página 1 de 2 ▸</button></div>
+        <div id="knobs"></div>
+      </div>
+      <div id="abas">
+        <button class="botao" data-aba="sons">Sons</button>
+        <button class="botao" data-aba="bateria">Bateria</button>
+        <button class="botao" data-aba="fundo">Fundo</button>
+        <span class="legenda" id="pads-titulo"></span>
+      </div>
+      <div id="pads-area">
+        <div id="setas"><button class="botao" id="p-cima" aria-label="Página anterior dos pads">▲</button><button class="botao" id="p-baixo" aria-label="Próxima página dos pads">▼</button></div>
+        <div id="pads"></div>
+        <div id="pads-rodape"></div>
+      </div>
+    </div>
+  </div>
 
-  <section>
-    <h2><span class="n">4</span>Instalar como app</h2>
-    <ol>
-      <li>No Chrome, toque nos três pontinhos no canto de cima.</li>
-      <li>Toque em "Adicionar à tela inicial" ou "Instalar app".</li>
-      <li>Abra pelo ícone novo: ele abre em tela cheia e funciona sem internet.</li>
-    </ol>
-    <div class="linha" style="margin-top:12px"><button id="btInstalar" hidden>Instalar agora</button></div>
-    <div class="visor" id="visApp"></div>
-  </section>
+  <div id="base">
+    <button class="botao mem" data-m="0">Memória 1<i></i></button>
+    <button class="botao mem" data-m="1">Memória 2<i></i></button>
+    <button class="botao mem" data-m="2">Memória 3<i></i></button>
+    <button class="botao mem" data-m="3">Memória 4<i></i></button>
+    <div id="dica">Memórias: toque chama, 3 s segurando grava, 10 s apaga.</div>
+    <div id="bloco-div"><button class="botao" id="b-dividir">Dividir teclado</button><button class="botao" id="b-ponto">Ponto: C4</button></div>
+    <div id="bloco-metro"><button class="botao" id="b-metro">Metrônomo</button><input id="bpm" type="number" min="40" max="240" inputmode="numeric" aria-label="Andamento em BPM"></div>
+  </div>
+</div>
 
-  <section>
-    <h2><span class="n">5</span>Resultado do teste</h2>
-    <p>Depois de fazer os passos 1 a 3, copie este texto e mande para o Claude.</p>
-    <div class="linha"><button class="forte" id="btCopiar">Copiar resultado</button></div>
-    <div class="visor" id="resultado"></div>
-  </section>
-</main>
+<div class="janela" id="j-sons" role="dialog" aria-modal="true" aria-labelledby="js-t"><div class="caixa">
+  <h2 id="js-t">Sons no tablet</h2>
+  <p>Adicione arquivos SF2 que estão no tablet. Eles ficam guardados dentro do app. Escolha a família de cada arquivo: os sons dele aparecem nos pads dessa família.</p>
+  <div id="js-lista"></div>
+  <div class="rodape">
+    <span class="legenda" id="js-espaco"></span>
+    <span style="display:flex;gap:10px">
+      <label class="botao arquivo">Adicionar arquivos SF2<input type="file" id="js-add" multiple accept=".sf2,.SF2,application/octet-stream"></label>
+      <button class="botao ligado" data-fechar>Fechar</button>
+    </span>
+  </div>
+</div></div>
+
+<div class="janela" id="j-config" role="dialog" aria-modal="true" aria-labelledby="jc-t"><div class="caixa">
+  <h2 id="jc-t">Configurações</h2>
+  <div class="linha"><div><b>Teclado</b><small id="jc-teclado">-</small></div><button class="botao" id="jc-reconectar">Procurar de novo</button></div>
+  <div class="linha"><div><b>Atraso do som</b><small id="jc-atraso">Normal é o mais estável. Mínimo tenta o menor atraso que o tablet aceita; se estalar, volte para Normal. Muda ao abrir o app de novo.</small></div>
+    <select id="jc-latencia"><option value="normal">Normal</option><option value="minima">Mínimo</option></select></div>
+  <div class="linha"><div><b>Vozes no máximo</b><small>Quantas vozes soam juntas. Mais vozes pesam mais no tablet.</small></div>
+    <select id="jc-vozes"><option>64</option><option>128</option><option>256</option><option>512</option></select></div>
+  <div class="linha"><div><b>Mesma nota com pedal</b><small>Com o pedal apertado, o que acontece quando você toca de novo a mesma tecla.</small></div>
+    <select id="jc-pedal"><option value="substituir">substitui a anterior</option><option value="somar">soma com a anterior</option></select></div>
+  <div class="linha"><div><b>Guardar os sons</b><small id="jc-guardar">-</small></div><button class="botao" id="jc-permanente">Pedir para guardar</button></div>
+  <div class="linha"><div><b>Instalar como app</b><small>No Chrome, toque nos três pontinhos e em "Adicionar à tela inicial". Instalado, abre em tela cheia e o Android guarda melhor os sons.</small></div><button class="botao" id="jc-instalar" hidden>Instalar</button></div>
+  <div class="rodape"><span class="legenda" id="jc-versao"></span><button class="botao ligado" data-fechar>Fechar</button></div>
+</div></div>
+
 <script type="module" src="app.js"></script>
 </body>
 </html>
