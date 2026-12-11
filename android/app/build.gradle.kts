@@ -20,8 +20,8 @@ android {
         applicationId = "br.gezielpf.synthtablet"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "a0.4"
+        versionCode = 5
+        versionName = "a0.5"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         externalNativeBuild {
             cmake {
@@ -59,6 +59,9 @@ android {
 
     buildFeatures { prefab = true }
 
+    // o painel: os mesmos arquivos da versao para navegador, copiados na hora de montar o app
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("painel"))
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -68,4 +71,14 @@ android {
 
 dependencies {
     implementation("com.google.oboe:oboe:1.9.3")
+    implementation("androidx.webkit:webkit:1.12.1")
 }
+
+val copiarPainel by tasks.registering(Sync::class) {
+    from(rootProject.file("..")) {
+        include("index.html", "*.js", "icone-192.png", "icone-512.png", "manifest.webmanifest")
+        exclude("sw.js", "motor.js")
+    }
+    into(layout.buildDirectory.dir("painel/www"))
+}
+tasks.named("preBuild") { dependsOn(copiarPainel) }

@@ -2,8 +2,9 @@
 import { Som } from './audio.js';
 import { Biblioteca } from './biblioteca.js';
 import { Launchkey, COR } from './launchkey.js';
+import { NATIVO, SomNativo, BibliotecaNativa, LaunchkeyNativo, aoEvento } from './nativo.js';
 
-const VERSAO = 't1.9';
+const VERSAO = NATIVO ? 'app ' + window.Nativo.versao() : 't1.9';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------ constantes
@@ -69,6 +70,7 @@ const E = {
   memorias: [null, null, null, null], memAtual: -1,
   fundo: { on: false, tom: 0, som: null }, bateria: { som: null },
   metro: { on: false }, aba: 'sons',
+  nativo: { buffer: 'auto', reverb: 2, calculo: 4, nucleos: true },
 };
 function carregarEstado() {
   try {
@@ -78,6 +80,7 @@ function carregarEstado() {
     for (const k of ['sel', 'grupo', 'geral', 'paginaKnobs', 'pedalModo', 'maxVozes', 'latencia', 'aba', 'memAtual']) if (s[k] !== undefined) E[k] = s[k];
     if (s.params) Object.assign(E.params, s.params);
     if (s.split) Object.assign(E.split, s.split);
+    if (s.nativo) Object.assign(E.nativo, s.nativo);
     if (Array.isArray(s.memorias)) E.memorias = s.memorias.slice(0, 4).concat([null, null, null, null]).slice(0, 4);
     if (s.fundo) { E.fundo.tom = s.fundo.tom || 0; E.fundo.som = s.fundo.som || null; }
     if (s.bateria) E.bateria.som = s.bateria.som || null;
@@ -90,26 +93,34 @@ function salvarJa() {
   const s = { ...E, fundo: { tom: E.fundo.tom, som: E.fundo.som }, metro: undefined };
   try { localStorage.setItem(CHAVE, JSON.stringify(s)); } catch (e) {}
 }
-function salvar() { clearTimeout(tSalvar); tSalvar = setTimeout(salvarJa, 400); }
+function salvar() { clearTimeout(tSalvar); tSalvar = setTimeout(salvarJa, 400); sincronizar(); }
+// app Android: as teclas vao direto para o motor, que precisa saber quais familias tocam e onde
+function sincronizar() {
+  if (!NATIVO) return;
+  window.Nativo.rota(E.parts.map((p) => (p.on ? 1 : 0)).join(','), E.parts.map((p) => ({ dir: 0, esq: 1, ambas: 2 }[p.mao] ?? 0)).join(','),
+    !!E.split.on, E.split.ponto | 0, E.pedalModo === 'somar' ? 1 : 0);
+}
 addEventListener('pagehide', salvarJa);
 document.addEventListener('visibilitychange', () => { if (document.hidden) salvarJa(); });
 
 // ------------------------------------------------------------ som e sons
-const som = new Som();
-const bib = new Biblioteca();
+const som = NATIVO ? new SomNativo() : new Som();
+const bib = NATIVO ? new BibliotecaNativa() : new Biblioteca();
 let lk = null;
 const carregandoParte = new Set();
 
 // variacoes de uma familia: todos os timbres dos arquivos dessa familia
 function variacoes(fam) {
   const out = [];
-  for (const a of bib.arquivos) {
-    if (bib.familia[a.nome] !== fam) continue;
+  // no app: arquivos de um instrumento so primeiro (os maiores antes), bancos completos depois
+  const qtd = (a) => (bib.sf.get(a.nome) || { timbres: [] }).timbres.length;
+  const arqs = NATIVO ? [...bib.arquivos].sort((a, b) => (qtd(a) > 8) - (qtd(b) > 8) || b.mb - a.mb || a.nome.localeCompare(b.nome, 'pt-BR')) : bib.arquivos;
+  for (const a of arqs) {
     const sf = bib.sf.get(a.nome);
     if (!sf) continue;
     const rotulo = a.nome.replace(/\.sf2$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
     sf.timbres.forEach((t, i) => {
-      if (fam !== 'bateria' && t.banco === 128 && sf.timbres.some((x) => x.banco !== 128)) return;
+      if (bib.famTimbre(a.nome, i) !== fam) return;
       const nome = sf.timbres.length === 1 || !t.nome ? rotulo : t.nome;
       out.push({ arq: a.nome, t: i, nome });
     });
@@ -134,6 +145,7 @@ function emUso() {
 
 // coloca no canal 'ch' o som 's' (ou o som de teste, se nao houver)
 async function aplicarSom(ch, s, rotulo) {
+  if (NATIVO) return aplicarSomNativo(ch, s, rotulo);
   if (!s || !bib.sf.has(s.arq)) { som.post({ t: 'timbre', ch, id: 0, regs: null }); return true; }
   const sf = bib.sf.get(s.arq);
   const t = sf.timbres[s.t];
@@ -151,6 +163,22 @@ async function aplicarSom(ch, s, rotulo) {
     return false;
   }
 }
+async function aplicarSomNativo(ch, s, rotulo) {
+  const sf = s && bib.sf.get(s.arq), t = sf && sf.timbres[s.t];
+  if (!t) { window.Nativo.programa(ch, -1, 0, 0); return !s; }
+  const ja = som.bancos.has(s.arq);
+  if (!ja) aviso('Carregando', rotulo || nomeSom(s), 60000);
+  try {
+    const id = await som.garantir(s.arq, sf, emUso());
+    if (window.Nativo.programa(ch, id, t.banco, t.prog) < 0) throw new Error('timbre não encontrado');
+    if (!ja) aviso('Pronto', rotulo || nomeSom(s));
+    return true;
+  } catch (e) {
+    aviso('Não abriu', (e.message || '') + ': ' + s.arq, 5000);
+    console.error(e);
+    return false;
+  }
+}
 async function aplicarParte(i) {
   const p = E.parts[i];
   if (!p.som) { const v = variacoes(i); if (v.length) p.som = { arq: v[0].arq, t: v[0].t }; }
@@ -160,7 +188,15 @@ async function aplicarParte(i) {
 }
 
 // ------------------------------------------------------------ parametros
+const PARAM_NATIVO = { 'Filtro': 0, 'Ressonância': 1, 'Ataque': 2, 'Release': 3, 'Reverb': 4, 'Graves': 5, 'Médios': 6, 'Agudos': 7 };
 function aplicarParam(nome, v) {
+  if (NATIVO) {
+    if (nome in PARAM_NATIVO) window.Nativo.param(PARAM_NATIVO[nome], v | 0);
+    else if (nome === 'Andamento') { if (E.metro.on) window.Nativo.metro(true, bpm()); }
+    else if (nome === 'Vol fundo') som.post({ t: 'vol', ch: CH_FUNDO, v: Math.pow(v / 127, 2) });
+    else if (nome === 'Vol bateria') som.post({ t: 'vol', ch: CH_BATERIA, v: Math.pow(v / 127, 2) });
+    return;
+  }
   const P = E.params;
   if (nome === 'Filtro' || nome === 'Ressonância') {
     const mult = Math.pow(2, ((P['Filtro'] - 127) / 127 * 7000) / 1200);
@@ -257,6 +293,10 @@ function silencio() {
   desenhar(); pintar();
 }
 
+if (NATIVO) {
+  window.nativoTeclas = (l) => { apertadas.clear(); for (const k of l) apertadas.add(k); desenharAcorde(); };
+  window.nativoPonto = (k) => { E.split.ponto = k; esperandoPonto = false; aviso('Ponto de divisão', nomeNota(k)); salvar(); desenhar(); };
+}
 function teclaMidi(st, d1, d2) {
   const tipo = st & 0xF0;
   if (tipo === 0x90 && d2 > 0) noteOn(d1, d2);
@@ -351,7 +391,7 @@ function memChamar(n) {
     const p = E.parts[i];
     const mudouSom = d.on && !mesmoSom(d.som, p.som);
     p.on = d.on; p.mao = d.mao || 'dir'; p.som = d.som || p.som;
-    if (p.vol !== d.vol) { p.vol = d.vol; volPendente.set(i, d.vol); }   // volume novo entra na proxima nota
+    if (p.vol !== d.vol) { p.vol = d.vol; volPendente.set(i, d.vol); if (NATIVO) window.Nativo.volPendente(i, Math.round(Math.sqrt(Math.pow(d.vol / 127, 2)) * 127)); }   // volume novo entra na proxima nota
     if (mudouSom || (d.on && !som.bancos.has((p.som || {}).arq || ''))) aplicarParte(i);
   });
   Object.assign(E.split, m.split || {});
@@ -429,25 +469,26 @@ async function prepararBateria() {
   await aplicarSom(CH_BATERIA, s, s ? nomeSom(s) : 'Bateria');
   som.post({ t: 'vol', ch: CH_BATERIA, v: Math.pow(E.params['Vol bateria'] / 127, 2) });
 }
-function bater(nota, vel, on) {
+function bater(nota, vel, on, soTela) {
   prepararBateria();
   if (on) {
-    som.post({ t: 'on', ch: CH_BATERIA, k: nota, v: vel });
+    if (!soTela) som.post({ t: 'on', ch: CH_BATERIA, k: nota, v: vel });
     padBateu = DRUM_PAD_NOTES.indexOf(nota); clearTimeout(tBateu); tBateu = setTimeout(() => { padBateu = -1; desenhar(); pintar(); }, 180);
     desenhar(); pintar();
-  } else som.post({ t: 'off', ch: CH_BATERIA, k: nota });
+  } else if (!soTela) som.post({ t: 'off', ch: CH_BATERIA, k: nota });
 }
 
 // ------------------------------------------------------------ metronomo
 let metroTimer = 0, metroProx = 0, metroBat = 0;
-function reiniciarMetro() { if (!E.metro.on) return; clearInterval(metroTimer); metroProx = som.ctx.currentTime + 0.05; metroBat = 0; metroTimer = setInterval(agendarMetro, 25); }
+function reiniciarMetro() { if (!E.metro.on) return; if (NATIVO) { window.Nativo.metro(true, bpm()); return; } clearInterval(metroTimer); metroProx = som.ctx.currentTime + 0.05; metroBat = 0; metroTimer = setInterval(agendarMetro, 25); }
 function agendarMetro() {
   const ctx = som.ctx, passo = 60 / bpm();
   while (metroProx < ctx.currentTime + 0.12) { som.bip(metroProx, metroBat % 4 === 0); metroProx += passo; metroBat++; }
 }
 function alternarMetro() {
   E.metro.on = !E.metro.on;
-  if (E.metro.on) reiniciarMetro(); else clearInterval(metroTimer);
+  if (NATIVO) window.Nativo.metro(E.metro.on, bpm());
+  else if (E.metro.on) reiniciarMetro(); else clearInterval(metroTimer);
   aviso('Metrônomo', E.metro.on ? bpm() + ' bpm' : 'desligado');
   desenhar(); pintar();
 }
@@ -462,12 +503,12 @@ function setBpm(b) {
 function dawMidi(st, d1, d2) {
   const tipo = st & 0xF0, ch = st & 0x0F;
   if (tipo === 0xA0) return;
-  if (ch === 9 && (tipo === 0x80 || tipo === 0x90)) { bater(d1, d2, tipo === 0x90 && d2 > 0); return; }   // pads no modo Drum
+  if (ch === 9 && (tipo === 0x80 || tipo === 0x90)) { bater(d1, d2, tipo === 0x90 && d2 > 0, NATIVO); return; }   // pads no modo Drum
   if (tipo === 0x90 && ch === 0 && PAD_NOTES.includes(d1)) {
-    if (d2 === 0) { if (E.aba === 'bateria') bater(DRUM_PAD_NOTES[PAD_NOTES.indexOf(d1)], 0, false); return; }
-    padTocado(PAD_NOTES.indexOf(d1), d2); return;
+    if (d2 === 0) { if (E.aba === 'bateria') bater(DRUM_PAD_NOTES[PAD_NOTES.indexOf(d1)], 0, false, NATIVO); return; }
+    padTocado(PAD_NOTES.indexOf(d1), d2, NATIVO); return;
   }
-  if (tipo === 0x80 && PAD_NOTES.includes(d1)) { if (E.aba === 'bateria') bater(DRUM_PAD_NOTES[PAD_NOTES.indexOf(d1)], 0, false); return; }
+  if (tipo === 0x80 && PAD_NOTES.includes(d1)) { if (E.aba === 'bateria') bater(DRUM_PAD_NOTES[PAD_NOTES.indexOf(d1)], 0, false, NATIVO); return; }
   if (st === 0xBF && d1 >= 0x05 && d1 <= 0x0D) {
     const f = d1 - 0x05;
     if (f === 8) { setGeral(d2); aviso('Volume geral', String(d2), 1200, true); }
@@ -498,12 +539,12 @@ function dawMidi(st, d1, d2) {
   else if (d1 === BTN.PAD_CIMA) paginaPads(-1);
   else if (d1 === BTN.PAD_BAIXO) paginaPads(1);
 }
-function padTocado(i, vel) {
+function padTocado(i, vel, soTela) {
   if (E.aba === 'sons') escolherVariacao(E.parts[E.sel].pagina * 16 + i);
   else if (E.aba === 'fundo') padFundo(i);
-  else bater(DRUM_PAD_NOTES[i], vel || 100, true);
+  else bater(DRUM_PAD_NOTES[i], vel || 100, true, soTela);
 }
-function setAba(a) { E.aba = a; if (a === 'bateria') prepararBateria(); salvar(); desenhar(); pintar(); }
+function setAba(a) { E.aba = a; if (NATIVO) window.Nativo.aba(a); if (a === 'bateria') prepararBateria(); salvar(); desenhar(); pintar(); }
 
 function enviarKnobs() {
   if (!lk) return;
@@ -570,7 +611,7 @@ function atualizarEstado() {
   if (el.childElementCount !== partes.length + 1 || estadoAnt.split('/').map((x) => x.split('|')[0]).join() !== partes.map((x) => x[0]).join()) {
     el.textContent = '';
     for (const [nome] of partes) { const sp = document.createElement('span'); sp.append(nome + ' ', document.createElement('b')); el.appendChild(sp); }
-    const dica = document.createElement('span'); dica.textContent = 'toque aqui se estalar'; el.appendChild(dica);
+    const dica = document.createElement('span'); dica.textContent = NATIVO ? '' : 'toque aqui se estalar'; el.appendChild(dica);
   }
   partes.forEach(([, val, ruim], k) => { const b = el.children[k].querySelector('b'); if (b.textContent !== val) b.textContent = val; b.classList.toggle('falta', !!ruim); });
   estadoAnt = chave;
@@ -607,7 +648,7 @@ function montar() {
   const pads = $('pads');
   for (let i = 0; i < 16; i++) {
     const b = document.createElement('button'); b.className = 'pad';
-    b.addEventListener('pointerdown', (e) => { e.preventDefault(); padTocado(i, 100); });
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); padTocado(i, 100, false); });
     b.addEventListener('pointerup', () => { if (E.aba === 'bateria') bater(DRUM_PAD_NOTES[i], 0, false); });
     pads.appendChild(b);
   }
@@ -620,7 +661,7 @@ function montar() {
   $('b-silencio').onclick = silencio;
   $('b-fundo').onclick = () => (E.fundo.on ? pararFundo() : tocarFundo());
   $('b-dividir').onclick = alternarDivisao;
-  $('b-ponto').onclick = () => { esperandoPonto = !esperandoPonto; aviso('Ponto de divisão', esperandoPonto ? 'toque a tecla no teclado' : 'cancelado', esperandoPonto ? 15000 : 1500); desenhar(); };
+  $('b-ponto').onclick = () => { esperandoPonto = !esperandoPonto; if (NATIVO) window.Nativo.esperarPonto(esperandoPonto); aviso('Ponto de divisão', esperandoPonto ? 'toque a tecla no teclado' : 'cancelado', esperandoPonto ? 15000 : 1500); desenhar(); };
   $('b-metro').onclick = alternarMetro;
   $('bpm').addEventListener('change', (e) => setBpm(+e.target.value || 120));
   document.querySelectorAll('.mem').forEach((b) => {
@@ -630,17 +671,29 @@ function montar() {
     b.addEventListener('pointercancel', () => { memSoltou(n, true); desenharMemProgresso(n, 0); });
   });
   $('b-sons').onclick = abrirSons;
-  $('visor').addEventListener('click', salvarDiagnostico);
+  $('visor').addEventListener('click', NATIVO ? mostrarMedidas : salvarDiagnostico);
   $('b-config').onclick = abrirConfig;
   document.querySelectorAll('[data-fechar]').forEach((b) => { b.onclick = () => b.closest('.janela').classList.remove('aberta'); });
   document.querySelectorAll('.janela').forEach((j) => j.addEventListener('pointerdown', (e) => { if (e.target === j) j.classList.remove('aberta'); }));
   $('js-add').onchange = adicionarArquivos;
+  if (NATIVO) {
+    $('js-add-arq').onclick = () => { $('js-progresso').textContent = 'Escolha os arquivos SF2…'; window.Nativo.escolherArquivos(); };
+    $('js-add-pasta').onclick = () => { $('js-progresso').textContent = 'Escolha a pasta com os sons e toque em "Usar esta pasta". O Android não deixa escolher a pasta Download inteira: escolha uma pasta dentro dela.'; window.Nativo.escolherPasta(); };
+    $('jc-buffer').onchange = (e) => { E.nativo.buffer = e.target.value; aplicarNativo(); salvar(); };
+    $('jc-reverb').onchange = (e) => { E.nativo.reverb = +e.target.value; aplicarNativo(); salvar(); };
+    $('jc-calculo').onchange = (e) => { E.nativo.calculo = +e.target.value; aplicarNativo(); salvar(); };
+    $('jc-nucleos').onchange = (e) => { E.nativo.nucleos = e.target.value === '1'; aplicarNativo(); salvar(); };
+    $('jc-zerar').onclick = () => { window.Nativo.zerar(); setTimeout(desenharConfig, 300); };
+  }
   $('jc-reconectar').onclick = async () => { try { await lk.conectar(); } catch (e) {} desenharConfig(); };
   $('jc-latencia').onchange = (e) => { E.latencia = e.target.value; salvarJa(); aviso('Atraso do som', 'vale ao abrir de novo'); };
   $('jc-vozes').onchange = (e) => { E.maxVozes = +e.target.value; som.post({ t: 'max', v: E.maxVozes }); salvar(); desenhar(); };
   $('jc-pedal').onchange = (e) => { setPedal(false); E.pedalModo = e.target.value; salvar(); };
   $('jc-permanente').onclick = async () => { await bib.pedirPermanente(); desenharConfig(); };
-  $('jc-testar').onclick = () => { noteOn(60, 100); setTimeout(() => noteOff(60), 600); setTimeout(desenharConfig, 900); };
+  $('jc-testar').onclick = () => {
+    if (NATIVO) window.Nativo.testar(60); else { noteOn(60, 100); setTimeout(() => noteOff(60), 600); }
+    setTimeout(desenharConfig, 900);
+  };
   addEventListener('resize', escalar); escalar();
 }
 function escalar() {
@@ -682,7 +735,7 @@ function desenharAgora() {
   else if (!lig) { l1 = 'Nenhuma família ligada'; l2 = 'Ligue uma família'; }
   else {
     l1 = fam.nome + (E.split.on ? { dir: ', mão direita', esq: ', mão esquerda', ambas: ', duas mãos' }[p.mao] : '');
-    l2 = carregandoParte.has(E.sel) ? 'Carregando…' : (p.som ? nomeSom(p.som) : 'Som de teste (adicione sons)');
+    l2 = carregandoParte.has(E.sel) ? 'Carregando…' : (p.som ? nomeSom(p.som) : (NATIVO ? 'Sem som: toque em Sons e adicione' : 'Som de teste (adicione sons)'));
   }
   $('v-familia').textContent = l1; $('v-som').textContent = l2;
   atualizarEstado();
@@ -785,7 +838,44 @@ function escurecer(hex) {
 
 // ------------------------------------------------------------ janela de sons
 async function abrirSons() { $('j-sons').classList.add('aberta'); await desenharSons(); }
+const NOMES_FAM = (f) => f === 'bateria' ? 'Bateria' : (FAMILIAS[f] ? FAMILIAS[f].curto : '?');
+async function desenharSonsNativo() {
+  const lista = $('js-lista');
+  if (!bib.arquivos.length) lista.innerHTML = '<div class="vazio-lista">Nenhum som ainda. Toque em "Adicionar pasta inteira" e escolha a pasta onde estão os seus SF2 (pode ter subpastas). Os sons vão sozinhos para as famílias, pelo nome das pastas e dos sons.</div>';
+  else {
+    lista.innerHTML = '';
+    for (const a of bib.arquivos) {
+      const erro = bib.erros.get(a.nome), sf = bib.sf.get(a.nome);
+      const d = document.createElement('div'); d.className = 'arq';
+      d.innerHTML = `<div><div class="nome"></div><small></small></div><select aria-label="Família"></select><button class="botao">Tirar</button>`;
+      d.querySelector('.nome').textContent = a.nome;
+      const sm = d.querySelector('small');
+      if (erro) { sm.textContent = erro; sm.className = 'erro'; }
+      else {
+        const res = bib.resumo(a.nome).map(([f, n]) => NOMES_FAM(f) + (sf.timbres.length > 1 ? ' ' + n : '')).join(', ');
+        sm.textContent = `${a.pasta ? a.pasta + ' · ' : ''}${a.mb.toFixed(a.mb < 10 ? 1 : 0)} MB · ${sf.timbres.length} som(ns): ${res}`;
+      }
+      const sel = d.querySelector('select');
+      const oa = document.createElement('option'); oa.value = 'auto'; oa.textContent = 'Automático'; sel.appendChild(oa);
+      FAMILIAS.forEach((f, i) => { const o = document.createElement('option'); o.value = i; o.textContent = f.nome; sel.appendChild(o); });
+      const ob = document.createElement('option'); ob.value = 'bateria'; ob.textContent = 'Bateria (kits)'; sel.appendChild(ob);
+      const esc = bib.familia[a.nome];
+      sel.value = esc === undefined ? 'auto' : String(esc);
+      sel.disabled = !!erro;
+      sel.onchange = () => { bib.setFamilia(a.nome, sel.value === 'auto' || sel.value === 'bateria' ? sel.value : +sel.value); desenharSonsNativo(); desenhar(); pintar(); };
+      d.querySelector('button').onclick = async () => {
+        som.tirar(a.nome);
+        E.parts.forEach((p, i) => { if (p.som && p.som.arq === a.nome) { p.som = null; if (p.on) aplicarParte(i); } });
+        await bib.apagar(a.nome);
+      };
+      lista.appendChild(d);
+    }
+  }
+  const e = await bib.espaco();
+  $('js-espaco').textContent = `${bib.arquivos.length} arquivo(s), ${Math.round(e.usado)} MB · na memória agora: ${Math.round(som.mbUsados())} MB de ${som.limiteMb} MB`;
+}
 async function desenharSons() {
+  if (NATIVO) return desenharSonsNativo();
   const lista = $('js-lista');
   if (!bib.arquivos.length) lista.innerHTML = '<div class="vazio-lista">Nenhum som guardado ainda. Toque em "Adicionar arquivos SF2" e escolha os arquivos no tablet.</div>';
   else {
@@ -830,6 +920,37 @@ async function adicionarArquivos(ev) {
   desenharSons(); desenhar(); pintar();
 }
 
+if (NATIVO) {
+  aoEvento(async (e) => {
+    if (e.tipo === 'progresso') { $('js-progresso').textContent = e.texto; aviso('Sons', e.texto, 4000, true); }
+    else if (e.tipo === 'biblioteca') {
+      await bib.atualizar();
+      if (e.novos) aviso('Sons', e.novos + ' arquivo(s) novo(s)', 3000);
+      $('js-progresso').textContent = e.novos ? e.novos + ' arquivo(s) novo(s). Confira as famílias abaixo.' : '';
+      E.parts.forEach((p, i) => {
+        if (p.som && !bib.sf.has(p.som.arq)) p.som = null;
+        if (p.on && !p.som && variacoes(i).length) aplicarParte(i);
+      });
+      bateriaPronta = null;
+      if ($('j-sons').classList.contains('aberta')) desenharSons();
+      salvar(); desenhar(); pintar();
+    }
+  });
+  window.nativoVoltar = () => { document.querySelectorAll('.janela.aberta').forEach((j) => j.classList.remove('aberta')); };
+}
+function aplicarNativo() {
+  if (!NATIVO) return;
+  const n = E.nativo, N = window.Nativo;
+  if (n.buffer === 'auto') N.automatico(true); else N.buffer(+n.buffer || 2);
+  N.modoReverb(n.reverb === 1 ? 1 : 2);
+  N.qualidade(n.calculo === 1 ? 1 : 4);
+  N.nucleos(n.nucleos !== false);
+}
+function mostrarMedidas() {
+  const i = som.info || {};
+  aviso('Atraso ' + Math.round(i.atraso || 0) + ' ms · falhas ' + (i.falhasDesde || 0), 'carga ' + Math.round(i.carga || 0) + '% · pior ' + Math.round(i.picoPior || 0) + '% com ' + (i.vozesNoPico || 0) + ' vozes', 4000, true);
+}
+
 // ------------------------------------------------------------ configuracoes
 let convite = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); convite = e; const b = $('jc-instalar'); if (b) b.hidden = false; });
@@ -840,6 +961,15 @@ async function desenharConfig() {
   const m = som.medidor;
   $('jc-som').textContent = `Som ${som.ctx ? som.ctx.state : 'desligado'}${som.relatos ? '' : ' (motor sem resposta)'} · ${som.ctx ? som.ctx.sampleRate : 0} Hz · famílias ligadas: ${ligadas.join(', ') || 'nenhuma'} · vozes agora ${m.vozes}, pico ${m.picoVozes} · bloco mais lento ${m.blocoMax || 0} ms (o limite é ${som.ctx ? (128 / som.ctx.sampleRate * 1000).toFixed(1) : '-'} ms) · arquivos na memória: ${[...som.bancos.keys()].join(', ') || 'nenhum'}${m.mudas ? ` · notas mudas: ${m.mudas} (última: família ${FAMILIAS[m.ultimaMuda[0]] ? FAMILIAS[m.ultimaMuda[0]].curto : m.ultimaMuda[0]}, tecla ${nomeNota(m.ultimaMuda[1])}, força ${m.ultimaMuda[2]}: ${m.ultimaMuda[3]})` : ''}`;
   $('jc-latencia').value = E.latencia; $('jc-vozes').value = String(E.maxVozes); $('jc-pedal').value = E.pedalModo;
+  if (NATIVO) {
+    const i = som.info || {}, m = som.memoria || {};
+    $('jc-som').textContent = `${i.taxa || 0} Hz · ${i.api || ''}${i.exclusivo ? ', exclusivo' : ''} · buffer ${i.buffer || 0} (${i.bufferMs || 0} ms${i.auto ? ', automático' : ''}) · atraso ${i.atraso || 0} ms · vozes agora ${i.vozes || 0} · arquivos na memória: ${[...som.bancos.keys()].join(', ') || 'nenhum'}`;
+    $('jc-medidas').textContent = `Falhas desde o último Zerar: ${i.falhasDesde || 0} · carga média ${Math.round(i.carga || 0)}% · pior chamada ${Math.round(i.picoPior || 0)}% do tempo (${i.picoMs || 0} ms, com ${i.vozesNoPico || 0} vozes) · máximo de vozes ${i.picoVozes || 0} · núcleo ${i.nucleo} a ${i.ghz} GHz (rápidos: ${i.rapidos || '?'}) · ${m.aparelho || ''} · memória ${m.total || '?'} MB`;
+    $('jc-buffer').value = String(E.nativo.buffer); $('jc-reverb').value = String(E.nativo.reverb);
+    $('jc-calculo').value = String(E.nativo.calculo); $('jc-nucleos').value = E.nativo.nucleos === false ? '0' : '1';
+    $('jc-versao').textContent = 'Synth Tablet ' + VERSAO;
+    return;
+  }
   const e = await bib.espaco();
   $('jc-guardar').textContent = e.permanente ? 'Garantido: o Android não apaga os sons sozinho.' : 'Ainda não garantido: se faltar espaço, o Android pode apagar os sons. Instalar como app costuma resolver.';
   $('jc-permanente').hidden = e.permanente;
@@ -908,11 +1038,12 @@ function wav(L, R, taxa, texto) {
 async function comecar() {
   $('comecar').disabled = true; $('ab-texto').textContent = 'Ligando o som…';
   carregarEstado();
+  sincronizar();
   try { await som.iniciar(E.latencia); }
   catch (e) { $('ab-texto').innerHTML = '<span class="erro">Não consegui ligar o som: ' + (e.message || e) + '</span>'; $('comecar').disabled = false; return; }
   som.aoMedir = () => atualizarEstado();
   try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {}
-  lk = new Launchkey({ tecla: (a, b, c) => { registrar('T', a, b, c); teclaMidi(a, b, c); }, daw: (a, b, c) => { registrar('D', a, b, c); dawMidi(a, b, c); }, mudou: (setup) => { if (setup) { enviarKnobs(); avisoSom(); } pintar(); desenhar(); } });
+  lk = new (NATIVO ? LaunchkeyNativo : Launchkey)({ tecla: (a, b, c) => { registrar('T', a, b, c); teclaMidi(a, b, c); }, daw: (a, b, c) => { registrar('D', a, b, c); dawMidi(a, b, c); }, mudou: (setup) => { if (setup) { enviarKnobs(); avisoSom(); } pintar(); desenhar(); } });
   $('ab-texto').textContent = 'Procurando o teclado…';
   try { await lk.conectar(); } catch (e) { console.warn(e); }
   // os sons guardados abrem em segundo plano: o painel nunca fica preso nesta tela
@@ -921,16 +1052,20 @@ async function comecar() {
     .catch((e) => { console.warn(e); aviso('Sons', 'não abriram: ' + (e.message || e), 6000); });
   await Promise.race([abrindo, new Promise((r) => setTimeout(r, 6000))]);
   montar();
+  aplicarNativo();
   aplicarTudo();
+  if (NATIVO) window.Nativo.aba(E.aba);
   $('abertura').style.display = 'none';
-  for (let i = 0; i < NP; i++) som.post({ t: 'timbre', ch: i, id: 0, regs: null });   // som de teste ate o arquivo abrir
+  if (!NATIVO) for (let i = 0; i < NP; i++) som.post({ t: 'timbre', ch: i, id: 0, regs: null });   // som de teste ate o arquivo abrir
   enviarKnobs(); avisoSom(); pintar(); desenhar();
   await abrindo;
   for (let i = 0; i < NP; i++) if (E.parts[i].on) await aplicarParte(i);
+  if (NATIVO && bateriaSom()) prepararBateria();
   avisoSom(); pintar(); desenhar();
   addEventListener('pagehide', () => { if (lk) lk.desligarDaw(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && som.ctx) som.ctx.resume(); });
 }
 $('comecar').onclick = comecar;
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (NATIVO) { document.documentElement.classList.add('nativo'); $('ab-texto').textContent = 'Ligando o som…'; comecar(); }
+else if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__synth = { E, som, bib, teclaMidi, dawMidi, variacoes };   // para testes

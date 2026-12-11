@@ -45,6 +45,14 @@ export class Biblioteca {
 
   setFamilia(nome, fam) { this.familia[nome] = fam; this.salvarFamilias(); }
 
+  // familia de um timbre: a do arquivo (kits de bateria de um banco misto ficam de fora)
+  famTimbre(nome, i) {
+    const sf = this.sf.get(nome), fam = this.familia[nome];
+    if (!sf || !sf.timbres[i]) return null;
+    if (fam !== 'bateria' && sf.timbres[i].banco === 128 && sf.timbres.some((x) => x.banco !== 128)) return null;
+    return fam;
+  }
+
   async importar(file, progresso) {
     const dir = await this.pasta();
     const h = await dir.getFileHandle(file.name, { create: true });

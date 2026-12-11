@@ -126,6 +126,9 @@ label.arquivo input{position:absolute;opacity:0;width:1px;height:1px}
 #abertura img{width:96px;height:96px;border-radius:20px}
 #abertura .botao{font-size:20px;min-height:60px;padding:0 34px;margin-top:10px;background:var(--ambar);color:#201400;border-color:var(--ambar);font-weight:600}
 #abertura .erro{color:#ff8b80}
+html:not(.nativo) .so-nativo{display:none!important}
+html.nativo .so-web{display:none!important}
+#js-progresso{min-height:20px;margin:0 0 6px;color:var(--ambar);font-size:15px}
 </style>
 </head>
 <body>
@@ -188,12 +191,16 @@ label.arquivo input{position:absolute;opacity:0;width:1px;height:1px}
 
 <div class="janela" id="j-sons" role="dialog" aria-modal="true" aria-labelledby="js-t"><div class="caixa">
   <h2 id="js-t">Sons no tablet</h2>
-  <p>Adicione arquivos SF2 que estão no tablet. Eles ficam guardados dentro do app. Escolha a família de cada arquivo: os sons dele aparecem nos pads dessa família.</p>
+  <p class="so-web">Adicione arquivos SF2 que estão no tablet. Eles ficam guardados dentro do app. Escolha a família de cada arquivo: os sons dele aparecem nos pads dessa família.</p>
+  <p class="so-nativo">Escolha uma pasta inteira (com subpastas) ou arquivos soltos. Nada é copiado: o app lê os arquivos onde eles estão. Cada som vai para a família indicada pelo nome da pasta (Piano, Órgão, Cordas, Bateria…) ou, sem pasta, pelo nome do som. Se algum arquivo cair na família errada, troque ao lado dele.</p>
+  <div id="js-progresso" class="so-nativo"></div>
   <div id="js-lista"></div>
   <div class="rodape">
     <span class="legenda" id="js-espaco"></span>
     <span style="display:flex;gap:10px">
-      <label class="botao arquivo">Adicionar arquivos SF2<input type="file" id="js-add" multiple accept=".sf2,.SF2,application/octet-stream"></label>
+      <label class="botao arquivo so-web">Adicionar arquivos SF2<input type="file" id="js-add" multiple accept=".sf2,.SF2,application/octet-stream"></label>
+      <button class="botao so-nativo" id="js-add-arq">Adicionar arquivos</button>
+      <button class="botao so-nativo" id="js-add-pasta">Adicionar pasta inteira</button>
       <button class="botao ligado" data-fechar>Fechar</button>
     </span>
   </div>
@@ -203,14 +210,23 @@ label.arquivo input{position:absolute;opacity:0;width:1px;height:1px}
   <h2 id="jc-t">Configurações</h2>
   <div class="linha"><div><b>Teclado</b><small id="jc-teclado">-</small></div><button class="botao" id="jc-reconectar">Procurar de novo</button></div>
   <div class="linha"><div><b>Situação do som</b><small id="jc-som">-</small></div><button class="botao" id="jc-testar">Tocar nota de teste</button></div>
-  <div class="linha"><div><b>Atraso do som</b><small id="jc-atraso">Mais atraso dá mais folga para o tablet e menos estalos. Seguro é o que menos estala; Mínimo é o mais rápido. Muda ao abrir o app de novo.</small></div>
+  <div class="linha so-nativo"><div><b>Medidas</b><small id="jc-medidas">-</small></div><button class="botao" id="jc-zerar">Zerar medidas</button></div>
+  <div class="linha so-nativo"><div><b>Atraso do som</b><small>Automático começa no menor atraso e só aumenta se o tablet não der conta. Fixo: cada rajada soma cerca de 2 ms.</small></div>
+    <select id="jc-buffer"><option value="auto">Automático</option><option value="1">1 rajada</option><option value="2">2 rajadas</option><option value="3">3 rajadas</option><option value="4">4 rajadas</option><option value="6">6 rajadas</option><option value="8">8 rajadas</option></select></div>
+  <div class="linha so-nativo"><div><b>Reverb</b><small>Completo é o mesmo do notebook. Leve gasta menos processador, para SF2 muito pesados.</small></div>
+    <select id="jc-reverb"><option value="2">Completo</option><option value="1">Leve</option></select></div>
+  <div class="linha so-nativo"><div><b>Cálculo do som</b><small>Completo tem a melhor qualidade. Leve deixa cada voz mais barata.</small></div>
+    <select id="jc-calculo"><option value="4">Completo</option><option value="1">Leve</option></select></div>
+  <div class="linha so-nativo"><div><b>Núcleos rápidos</b><small>Põe o som nos núcleos mais fortes do processador. Foi o que acabou com os estalos.</small></div>
+    <select id="jc-nucleos"><option value="1">Ligado</option><option value="0">Desligado</option></select></div>
+  <div class="linha so-web"><div><b>Atraso do som</b><small id="jc-atraso">Mais atraso dá mais folga para o tablet e menos estalos. Seguro é o que menos estala; Mínimo é o mais rápido. Muda ao abrir o app de novo.</small></div>
     <select id="jc-latencia"><option value="minima">Mínimo</option><option value="normal">Normal</option><option value="seguro">Seguro (mais folga)</option><option value="maximo">Máximo (só para teste)</option></select></div>
   <div class="linha"><div><b>Vozes no máximo</b><small>Quantas vozes soam juntas. Mais vozes pesam mais no tablet.</small></div>
     <select id="jc-vozes"><option>64</option><option>128</option><option>256</option><option>512</option></select></div>
   <div class="linha"><div><b>Mesma nota com pedal</b><small>Com o pedal apertado, o que acontece quando você toca de novo a mesma tecla.</small></div>
     <select id="jc-pedal"><option value="substituir">substitui a anterior</option><option value="somar">soma com a anterior</option></select></div>
-  <div class="linha"><div><b>Guardar os sons</b><small id="jc-guardar">-</small></div><button class="botao" id="jc-permanente">Pedir para guardar</button></div>
-  <div class="linha"><div><b>Instalar como app</b><small>No Chrome, toque nos três pontinhos e em "Adicionar à tela inicial". Instalado, abre em tela cheia e o Android guarda melhor os sons.</small></div><button class="botao" id="jc-instalar" hidden>Instalar</button></div>
+  <div class="linha so-web"><div><b>Guardar os sons</b><small id="jc-guardar">-</small></div><button class="botao" id="jc-permanente">Pedir para guardar</button></div>
+  <div class="linha so-web"><div><b>Instalar como app</b><small>No Chrome, toque nos três pontinhos e em "Adicionar à tela inicial". Instalado, abre em tela cheia e o Android guarda melhor os sons.</small></div><button class="botao" id="jc-instalar" hidden>Instalar</button></div>
   <div class="rodape"><span class="legenda" id="jc-versao"></span><button class="botao ligado" data-fechar>Fechar</button></div>
 </div></div>
 

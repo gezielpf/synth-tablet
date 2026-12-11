@@ -1,355 +1,190 @@
 package br.gezielpf.synthtablet
 
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
-import android.media.midi.MidiDevice
-import android.media.midi.MidiDeviceInfo
-import android.media.midi.MidiManager
-import android.media.midi.MidiOutputPort
-import android.media.midi.MidiReceiver
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.OpenableColumns
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.SeekBar
-import android.widget.TextView
-import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.WebViewAssetLoader
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.Executors
 
 /**
- * APK de teste: o som sai pelo motor nativo (FluidSynth + Oboe) e o teclado e lido direto
- * pelo Android. Serve para confirmar que acabaram os estalos antes de montar o painel completo.
+ * O painel e o mesmo da versao para navegador (HTML), aberto aqui dentro; o som, o teclado e
+ * os arquivos ficam com o lado nativo.
  */
-class MainActivity : Activity() {
+class MainActivity : Activity(), Teclado.Ouvinte {
     private val ui = Handler(Looper.getMainLooper())
-    private lateinit var tTeclado: TextView
-    private lateinit var tSom: TextView
-    private lateinit var tSaida: TextView
-    private lateinit var tBuffer: TextView
-    private var sfId = -1
-    private var timbres = listOf<Triple<Int, Int, String>>()
-    private var timbre = 0
-    private var nomeArquivo = ""
-    private var rajadas = 4
-    private var auto = true
-    private var modoReverb = 1      // 0 desligado, 1 leve, 2 completo
-    private val historicoFalhas = ArrayDeque<Pair<Long, Long>>()
-    private lateinit var bAuto: Button
-    private lateinit var bReverb: Button
-    private lateinit var bNucleos: Button
-    private lateinit var bQualidade: Button
-    private lateinit var bVozes: Button
-    private var rapidos = true
-    private var qualidade = 1          // 1 linear (leve), 4 padrao do FluidSynth
-    private var vozesMax = 256
-    private val notas = AtomicInteger(0)
-    private var midi: MidiManager? = null
-    private val abertos = mutableListOf<MidiDevice>()
-    private val portas = mutableListOf<MidiOutputPort>()
-    private var nomeTeclado = ""
+    private lateinit var web: WebView
+    private lateinit var teclado: Teclado
+    private lateinit var bib: Biblioteca
+    private val carregador = Executors.newSingleThreadExecutor()
+    private val importador = Executors.newSingleThreadExecutor()
+    private var inicio = ""
 
+    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        montarTela()
-        val r = Motor.iniciar()
-        if (r != "ok") tSaida.text = r
-        val prefs = getSharedPreferences("synth", Context.MODE_PRIVATE)
-        rajadas = prefs.getInt("rajadas", 4)
-        auto = prefs.getBoolean("auto", true)
-        modoReverb = prefs.getInt("modoReverb", 1)
-        Motor.buffer(rajadas)
-        Motor.automatico(auto)
-        rapidos = prefs.getBoolean("rapidos", true)
-        qualidade = prefs.getInt("qualidade", 1)
-        vozesMax = prefs.getInt("vozesMax", 256)
-        Motor.nucleosRapidos(rapidos)
-        Motor.qualidade(qualidade)
-        Motor.polifonia(vozesMax)
-        Motor.reverb(modoReverb)
-        Motor.reverbQuantidade(prefs.getInt("reverbQtd", 50) / 100f)
-        mostrarBuffer()
-        prefs.getString("ultimo", null)?.let { caminho ->
-            if (File(caminho).exists()) carregar(caminho, prefs.getInt("timbre", 0))
+        telaCheia()
+        inicio = Motor.iniciar()
+        bib = Biblioteca(this)
+        teclado = Teclado(this, ui, this)
+
+        val carregadorWeb = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
+        web = WebView(this)
+        web.setBackgroundColor(0xFF16191D.toInt())
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.settings.mediaPlaybackRequiresUserGesture = false
+        web.isHapticFeedbackEnabled = false
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
+                carregadorWeb.shouldInterceptRequest(req.url)
         }
-        ligarMidi()
-        atualizar()
+        web.addJavascriptInterface(Ponte(), "Nativo")
+        setContentView(web)
+        web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+        teclado.ligar()
     }
 
-    // ---------------------------------------------------------------- tela
-    private fun texto(t: String, tam: Float, cor: Int = Color.rgb(236, 229, 211)) = TextView(this).apply {
-        text = t; textSize = tam; setTextColor(cor); setPadding(0, 8, 0, 8)
+    private fun telaCheia() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
     }
 
-    private fun botao(t: String, acao: () -> Unit) = Button(this).apply {
-        text = t; textSize = 18f; isAllCaps = false; setOnClickListener { acao() }
-    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) telaCheia() }
 
-    private fun linha(vararg vs: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        vs.forEach { addView(it, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = 16 }) }
-    }
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { js("window.nativoVoltar && window.nativoVoltar()") }   // so fecha janelas: nao sai sem querer
 
-    private fun montarTela() {
-        val ambar = Color.rgb(255, 180, 74)
-        tTeclado = texto("Teclado: procurando…", 20f)
-        tSom = texto("Som: nenhum arquivo escolhido (toca um som de teste do motor)", 26f, ambar).apply { typeface = Typeface.MONOSPACE }
-        tSaida = texto("", 17f, Color.rgb(142, 148, 155))
-        tBuffer = texto("", 18f)
-        val volume = SeekBar(this).apply {
-            max = 100; progress = 60
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { Motor.ganho(p / 100f) }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
-            })
-        }
-        val raiz = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(22, 25, 29)); setPadding(48, 40, 48, 40)
-            addView(texto("Synth Tablet · teste do som nativo", 30f).apply { typeface = Typeface.DEFAULT_BOLD })
-            addView(tTeclado)
-            addView(tSom)
-            addView(linha(botao("Escolher arquivo SF2") { escolher() }, botao("◀ Som") { trocarTimbre(-1) },
-                botao("Som ▶") { trocarTimbre(1) }, botao("Tocar acorde de teste") { acordeTeste() }, botao("Silêncio") { Motor.silencio() }))
-            addView(texto("Volume", 18f))
-            addView(volume, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            bAuto = botao("") { alternarAuto() }
-            bReverb = botao("") { alternarReverb() }
-            addView(linha(texto("Buffer", 18f), botao("−") { mudarBuffer(-1) }, tBuffer, botao("+") { mudarBuffer(1) }, bAuto, bReverb,
-                botao("Zerar medidas") { Motor.zerar(); historicoFalhas.clear() }))
-            bNucleos = botao("") { rapidos = !rapidos; Motor.nucleosRapidos(rapidos); salvar(); mostrarBuffer() }
-            bQualidade = botao("") { qualidade = if (qualidade == 1) 4 else 1; Motor.qualidade(qualidade); salvar(); mostrarBuffer() }
-            bVozes = botao("") {
-                vozesMax = when (vozesMax) { 128 -> 192; 192 -> 256; else -> 128 }
-                Motor.polifonia(vozesMax); salvar(); mostrarBuffer()
-            }
-            addView(linha(bNucleos, bQualidade, bVozes))
-            val qtd = SeekBar(this@MainActivity).apply {
-                max = 100; progress = getSharedPreferences("synth", Context.MODE_PRIVATE).getInt("reverbQtd", 50)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                        Motor.reverbQuantidade(p / 100f)
-                        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putInt("reverbQtd", p).apply()
-                    }
-                    override fun onStartTrackingTouch(s: SeekBar?) {}
-                    override fun onStopTrackingTouch(s: SeekBar?) {}
-                })
-            }
-            addView(texto("Quantidade do reverb leve", 18f))
-            addView(qtd, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(tSaida)
-            addView(texto("Aperte Zerar medidas, toque bastante com pedal até passar de 200 vozes, pare e tire uma foto. Faça isso com o reverb leve e com o completo.", 16f, Color.rgb(142, 148, 155)))
-        }
-        setContentView(raiz)
-    }
+    override fun onDestroy() { teclado.desligarDaw(); super.onDestroy() }
 
-    private fun salvar() {
-        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putBoolean("rapidos", rapidos)
-            .putInt("qualidade", qualidade).putInt("vozesMax", vozesMax).apply()
-    }
+    // ------------------------------------------------------------ para o painel
+    private fun js(codigo: String) { ui.post { if (::web.isInitialized) web.evaluateJavascript(codigo, null) } }
+    private fun evento(o: JSONObject) = js("window.nativoEvento && window.nativoEvento(${o})")
 
-    private fun mostrarBuffer() {
-        bNucleos.text = if (rapidos) "Núcleos rápidos: ligado" else "Núcleos rápidos: desligado"
-        bQualidade.text = if (qualidade == 1) "Cálculo: leve" else "Cálculo: completo"
-        bVozes.text = "Vozes máx: $vozesMax"
-        tBuffer.text = if (auto) "automático" else "$rajadas rajada(s)"
-        bAuto.text = if (auto) "Automático: ligado" else "Automático: desligado"
-        bReverb.text = when (modoReverb) { 1 -> "Reverb: leve"; 2 -> "Reverb: completo"; else -> "Reverb: desligado" }
-    }
+    override fun daw(st: Int, d1: Int, d2: Int) = js("window.nativoDaw && window.nativoDaw($st,$d1,$d2)")
+    override fun teclas(apertadas: List<Int>) = js("window.nativoTeclas && window.nativoTeclas(${JSONArray(apertadas)})")
+    override fun ponto(k: Int) = js("window.nativoPonto && window.nativoPonto($k)")
+    override fun mudou(ligouDaw: Boolean) = js("window.nativoTeclado && window.nativoTeclado($ligouDaw)")
 
-    private fun mudarBuffer(d: Int) {
-        rajadas = (rajadas + d).coerceIn(1, 16)
-        auto = false
-        Motor.buffer(rajadas)
-        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putInt("rajadas", rajadas).putBoolean("auto", false).apply()
-        historicoFalhas.clear()
-        mostrarBuffer()
-    }
-
-    private fun alternarAuto() {
-        auto = !auto
-        if (auto) Motor.automatico(true) else Motor.buffer(rajadas)
-        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putBoolean("auto", auto).apply()
-        historicoFalhas.clear()
-        mostrarBuffer()
-    }
-
-    private fun alternarReverb() {
-        modoReverb = (modoReverb + 1) % 3
-        Motor.reverb(modoReverb)
-        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putInt("modoReverb", modoReverb).apply()
-        mostrarBuffer()
-    }
-
-    private fun atualizar() {
-        val p = Motor.info().split("|")
-        if (p.size >= 21) {
-            val agora = System.currentTimeMillis()
-            val total = p[7].toLongOrNull() ?: 0
-            historicoFalhas.addLast(agora to total)
-            while (historicoFalhas.size > 1 && agora - historicoFalhas.first().first > 10_000) historicoFalhas.removeFirst()
-            val recentes = total - historicoFalhas.first().second
-            val taxaHz = p[0].substringBefore(" ").toIntOrNull() ?: 48000
-            val bufMs = (p[2].toIntOrNull() ?: 0) * 1000.0 / taxaHz
-            tSaida.text = "Saída: ${p[0]} · ${p[4]} · ${p[5]} · ${p[6]} · rajada ${p[1]} quadros · buffer ${p[2]} (" +
-                String.format("%.1f", bufMs) + " ms)${if (p[13] == "1") " automático" else ""} · atraso ${p[3]} ms\n" +
-                "Falhas nos últimos 10 s: $recentes (total $total) · carga média ${p[10]}% · pior chamada ${p[11]}% de uma rajada (${p[12]} ms) · vozes ${p[9]}" +
-                (if (p[8] != "0") " · saída reaberta ${p[8]}x" else "") + "\n" +
-                "Desde o último Zerar: pior chamada ${p[14]}% de uma rajada (${p[15]} ms, com ${p[16]} vozes) · máximo de vozes ${p[17]} · falhas ${p[18]}\n" +
-                "Processador: ${p[20]} · ${Build.MANUFACTURER} ${Build.MODEL}" +
-                (if (Build.VERSION.SDK_INT >= 31) " (${Build.SOC_MODEL})" else "") + " · Android ${Build.VERSION.RELEASE}"
-            if (auto) tBuffer.text = "automático"
-        } else tSaida.text = p.joinToString(" ")
-        tTeclado.text = if (nomeTeclado.isEmpty()) "Teclado: nenhum encontrado (conecte o Launchkey)" else "Teclado: $nomeTeclado · ${notas.get()} notas recebidas"
-        ui.postDelayed({ atualizar() }, 500)
-    }
-
-    // ---------------------------------------------------------------- sons
-    private fun escolher() {
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
-        @Suppress("DEPRECATION") startActivityForResult(i, 1)
-    }
-
+    // ------------------------------------------------------------ escolher arquivos
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
-        val uri = data?.data ?: return
-        if (requestCode != 1 || resultCode != RESULT_OK) return
-        val nome = nomeDe(uri)
-        if (!nome.lowercase().endsWith(".sf2")) { tSom.text = "Escolha um arquivo .sf2"; return }
-        tSom.text = "Copiando $nome…"
-        Thread {
-            try {
-                val pasta = File(filesDir, "sons").apply { mkdirs() }
-                val destino = File(pasta, nome)
-                contentResolver.openInputStream(uri)!!.use { ent -> destino.outputStream().use { ent.copyTo(it, 1 shl 20) } }
-                ui.post { carregar(destino.absolutePath, 0) }
-            } catch (e: Exception) { ui.post { tSom.text = "Não copiou: ${e.message}" } }
-        }.start()
-    }
-
-    private fun nomeDe(uri: Uri): String {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) return c.getString(0)
+        if (resultCode != RESULT_OK || data == null) { evento(JSONObject().put("tipo", "biblioteca").put("novos", 0)); return }
+        val progresso = { t: String -> evento(JSONObject().put("tipo", "progresso").put("texto", t)) }
+        if (requestCode == 1) {
+            val uris = mutableListOf<Uri>()
+            data.clipData?.let { c -> for (i in 0 until c.itemCount) uris.add(c.getItemAt(i).uri) }
+            if (uris.isEmpty()) data.data?.let { uris.add(it) }
+            importador.execute {
+                val n = runCatching { bib.adicionarArquivos(uris, progresso) }.getOrDefault(0)
+                evento(JSONObject().put("tipo", "biblioteca").put("novos", n))
+            }
+        } else if (requestCode == 2) {
+            val arvore = data.data ?: return
+            importador.execute {
+                val n = runCatching { bib.adicionarPasta(arvore, progresso) }.getOrElse { progresso("Não li a pasta: ${it.message}"); 0 }
+                evento(JSONObject().put("tipo", "biblioteca").put("novos", n))
+            }
         }
-        return uri.lastPathSegment ?: "som.sf2"
     }
 
-    private fun carregar(caminho: String, t: Int) {
-        tSom.text = "Carregando ${File(caminho).name}…"
-        Thread {
-            val inicio = System.currentTimeMillis()
-            val id = Motor.carregar(caminho)
-            val lista = if (id >= 0) Motor.timbres(id).map { it.split("|", limit = 3) }.filter { it.size == 3 }
-                .map { Triple(it[0].toInt(), it[1].toInt(), it[2].trim()) }.sortedWith(compareBy({ it.first }, { it.second })) else emptyList()
-            val ms = System.currentTimeMillis() - inicio
+    /** O que o painel (JavaScript) pode chamar. Roda numa linha propria do WebView. */
+    inner class Ponte {
+        @JavascriptInterface fun iniciar(): String = inicio
+        @JavascriptInterface fun versao(): String = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
+        @JavascriptInterface fun info(): String = Motor.info()
+        @JavascriptInterface fun nota(ch: Int, k: Int, v: Int) = Motor.nota(ch, k, v)
+        @JavascriptInterface fun vol(ch: Int, v: Int) = Motor.vol(ch, v)
+        @JavascriptInterface fun volPendente(ch: Int, v: Int) = Motor.volPendente(ch, v)
+        @JavascriptInterface fun param(q: Int, v: Int) = Motor.param(q, v)
+        @JavascriptInterface fun geral(v: Int) = Motor.geral(v)
+        @JavascriptInterface fun metro(on: Boolean, bpm: Float) = Motor.metro(on, bpm)
+        @JavascriptInterface fun silencio() = Motor.silencio()
+        @JavascriptInterface fun tudoOff(ch: Int) = Motor.tudoOff(ch)
+        @JavascriptInterface fun programa(ch: Int, sf: Int, banco: Int, prog: Int): Int = Motor.programa(ch, sf, banco, prog)
+        @JavascriptInterface fun descarregar(sf: Int) = Motor.descarregarSf(sf)
+        @JavascriptInterface fun rota(on: String, mao: String, divisao: Boolean, ponto: Int, pedalModo: Int) {
+            val a = on.split(",").map { it.trim().toIntOrNull() ?: 0 }.toIntArray()
+            val b = mao.split(",").map { it.trim().toIntOrNull() ?: 0 }.toIntArray()
+            if (a.size >= 16 && b.size >= 16) Motor.rota(a, b, divisao, ponto, pedalModo)
+        }
+        @JavascriptInterface fun esperarPonto(on: Boolean) = Motor.esperarPonto(on)
+        @JavascriptInterface fun testar(k: Int) {
+            Motor.teclas(0x90, k, 100)
+            ui.postDelayed({ Motor.teclas(0x80, k, 0) }, 600)
+        }
+        @JavascriptInterface fun aba(nome: String) { teclado.aba = nome }
+        @JavascriptInterface fun polifonia(n: Int) = Motor.polifonia(n)
+        @JavascriptInterface fun qualidade(m: Int) = Motor.qualidade(m)
+        @JavascriptInterface fun modoReverb(m: Int) = Motor.modoReverb(m)
+        @JavascriptInterface fun nucleos(on: Boolean) = Motor.nucleosRapidos(on)
+        @JavascriptInterface fun automatico(on: Boolean) = Motor.automatico(on)
+        @JavascriptInterface fun buffer(n: Int) = Motor.buffer(n)
+        @JavascriptInterface fun zerar() = Motor.zerar()
+        // mensagens para o teclado (luzes e visor): "90 60 03;f0 ... f7"
+        @JavascriptInterface fun midi(hex: String) {
+            for (m in hex.split(";")) {
+                val b = m.trim().split(" ").filter { it.isNotEmpty() }.map { it.toInt(16).toByte() }.toByteArray()
+                if (b.isNotEmpty()) teclado.enviar(b)
+            }
+        }
+        @JavascriptInterface fun teclado(): String = JSONObject().put("conectado", teclado.conectado)
+            .put("daw", teclado.respostaDaw).put("descricao", teclado.descricao()).toString()
+        @JavascriptInterface fun procurarTeclado() { ui.post { teclado.procurarDeNovo() } }
+        @JavascriptInterface fun biblioteca(): String = bib.json()
+        @JavascriptInterface fun escolherArquivos() {
             ui.post {
-                if (id < 0 || lista.isEmpty()) { tSom.text = "Não abriu: ${File(caminho).name}"; return@post }
-                val antigo = sfId
-                sfId = id; timbres = lista; nomeArquivo = File(caminho).name.removeSuffix(".sf2").removeSuffix(".SF2")
-                timbre = t.coerceIn(0, lista.size - 1)
-                escolherTimbre()
-                if (antigo >= 0 && antigo != id) Motor.descarregar(antigo)
-                getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putString("ultimo", caminho).apply()
-                tSom.append("  (abriu em ${ms / 1000.0} s)")
-            }
-        }.start()
-    }
-
-    private fun escolherTimbre() {
-        val (banco, prog, nome) = timbres[timbre]
-        Motor.programa(0, sfId, banco, prog)
-        tSom.text = "Som: ${if (timbres.size == 1 || nome.isEmpty()) nomeArquivo else nome} (${timbre + 1} de ${timbres.size})"
-        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putInt("timbre", timbre).apply()
-    }
-
-    private fun trocarTimbre(d: Int) {
-        if (timbres.isEmpty()) return
-        timbre = (timbre + d + timbres.size) % timbres.size
-        escolherTimbre()
-    }
-
-    private fun acordeTeste() {
-        for (k in intArrayOf(60, 64, 67, 72)) Motor.nota(0, k, 100)
-        ui.postDelayed({ for (k in intArrayOf(60, 64, 67, 72)) Motor.nota(0, k, 0) }, 1200)
-    }
-
-    // ---------------------------------------------------------------- teclado (MIDI do proprio Android)
-    private fun ligarMidi() {
-        val mm = getSystemService(Context.MIDI_SERVICE) as? MidiManager
-        if (mm == null) { nomeTeclado = ""; tTeclado.text = "Este tablet não tem suporte a MIDI"; return }
-        midi = mm
-        @Suppress("DEPRECATION") mm.devices.forEach { abrir(it) }
-        @Suppress("DEPRECATION") mm.registerDeviceCallback(object : MidiManager.DeviceCallback() {
-            override fun onDeviceAdded(info: MidiDeviceInfo) { abrir(info) }
-            override fun onDeviceRemoved(info: MidiDeviceInfo) {
-                abertos.removeAll { d -> (d.info.id == info.id).also { if (it) d.close() } }
-                if (abertos.isEmpty()) nomeTeclado = ""
-                Motor.silencio()
-            }
-        }, ui)
-    }
-
-    private fun abrir(info: MidiDeviceInfo) {
-        if (info.outputPortCount == 0) return
-        val mm = midi ?: return
-        mm.openDevice(info, { dev ->
-            if (dev == null) return@openDevice
-            abertos.add(dev)
-            for (i in 0 until info.outputPortCount) {
-                dev.openOutputPort(i)?.let { porta -> porta.connect(Receptor()); portas.add(porta) }
-            }
-            val p = info.properties
-            nomeTeclado = (p.getString(MidiDeviceInfo.PROPERTY_NAME) ?: p.getString(MidiDeviceInfo.PROPERTY_PRODUCT) ?: "teclado") +
-                " (${info.outputPortCount} porta${if (info.outputPortCount > 1) "s" else ""})"
-        }, ui)
-    }
-
-    /** Le as mensagens MIDI (com "running status") e manda as do canal 1 para o motor. */
-    private inner class Receptor : MidiReceiver() {
-        private var status = 0
-        private val dados = IntArray(2)
-        private var n = 0
-        private var sysex = false
-
-        override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-            for (i in offset until offset + count) {
-                val b = msg[i].toInt() and 0xFF
-                if (b >= 0xF8) continue                       // relogio e afins
-                if (b == 0xF0) { sysex = true; continue }
-                if (b == 0xF7) { sysex = false; continue }
-                if (sysex) continue
-                if (b >= 0x80) { status = b; n = 0; continue }
-                if (status == 0) continue
-                dados[n++] = b
-                val tipo = status and 0xF0
-                val precisa = if (tipo == 0xC0 || tipo == 0xD0) 1 else 2
-                if (n < precisa) continue
-                n = 0
-                if ((status and 0x0F) != 0) continue           // so o canal 1 (as teclas)
-                when (tipo) {
-                    0x90 -> { Motor.nota(0, dados[0], dados[1]); if (dados[1] > 0) notas.incrementAndGet() }
-                    0x80 -> Motor.nota(0, dados[0], 0)
-                    0xB0 -> Motor.cc(0, dados[0], dados[1])
-                    0xE0 -> Motor.pitch(0, (dados[1] shl 7) or dados[0])
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                 }
+                @Suppress("DEPRECATION") startActivityForResult(i, 1)
             }
         }
-    }
-
-    override fun onDestroy() {
-        portas.forEach { runCatching { it.close() } }
-        abertos.forEach { runCatching { it.close() } }
-        super.onDestroy()
+        @JavascriptInterface fun escolherPasta() {
+            ui.post {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
+                @Suppress("DEPRECATION") startActivityForResult(i, 2)
+            }
+        }
+        @JavascriptInterface fun apagar(id: Int) { importador.execute { bib.apagar(id); evento(JSONObject().put("tipo", "biblioteca").put("novos", 0)) } }
+        @JavascriptInterface fun carregar(req: Int, id: Int) {
+            carregador.execute {
+                val t0 = System.currentTimeMillis()
+                val (sf, erro) = runCatching { bib.carregar(id) }.getOrElse { -1 to (it.message ?: "erro") }
+                evento(JSONObject().put("tipo", "carregado").put("req", req).put("sf", sf).put("erro", erro ?: JSONObject.NULL)
+                    .put("ms", System.currentTimeMillis() - t0))
+            }
+        }
+        @JavascriptInterface fun memoria(): String {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            return JSONObject().put("total", mi.totalMem / 1048576).put("livre", mi.availMem / 1048576)
+                .put("aparelho", "${Build.MANUFACTURER} ${Build.MODEL}" + (if (Build.VERSION.SDK_INT >= 31) " (${Build.SOC_MODEL})" else "") +
+                    " · Android ${Build.VERSION.RELEASE}").toString()
+        }
     }
 }

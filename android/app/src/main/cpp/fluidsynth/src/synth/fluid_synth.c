@@ -8950,3 +8950,47 @@ int fluid_synth_get_basic_channel(fluid_synth_t *synth, int chan,
 
     FLUID_API_RETURN(FLUID_OK);
 }
+
+/* ---- Synth Tablet: carregar um SoundFont sem segurar a trava da API.
+ * A leitura do arquivo (que pode levar segundos) acontece fora da trava, entao o teclado
+ * continua tocando; so a entrada na lista de SoundFonts e feita com a trava. */
+fluid_sfont_t *fluid_synth_sfload_fora(fluid_synth_t *synth, const char *filename)
+{
+    fluid_list_t *list;
+    fluid_sfont_t *sfont;
+
+    fluid_return_val_if_fail(synth != NULL, NULL);
+    fluid_return_val_if_fail(filename != NULL, NULL);
+
+    for(list = synth->loaders; list; list = fluid_list_next(list))
+    {
+        sfont = fluid_sfloader_load((fluid_sfloader_t *) fluid_list_get(list), filename);
+
+        if(sfont != NULL)
+        {
+            return sfont;
+        }
+    }
+
+    return NULL;
+}
+
+int fluid_synth_sfload_entrar(fluid_synth_t *synth, fluid_sfont_t *sfont)
+{
+    int sfont_id;
+
+    fluid_return_val_if_fail(synth != NULL, FLUID_FAILED);
+    fluid_return_val_if_fail(sfont != NULL, FLUID_FAILED);
+    fluid_synth_api_enter(synth);
+
+    sfont_id = synth->sfont_id;
+
+    if(++sfont_id != FLUID_FAILED)
+    {
+        sfont->refcount++;
+        synth->sfont_id = sfont->id = sfont_id;
+        synth->sfont = fluid_list_prepend(synth->sfont, sfont);
+    }
+
+    FLUID_API_RETURN(sfont_id);
+}
