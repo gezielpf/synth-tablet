@@ -40,7 +40,7 @@ const PALAVRAS = [
   [13, /sitar|koto|shamisen|shakuhachi|bagpipe|gaita de fole|banjo|bandolim|mandolin|viola caipira|cavaquinho|berimbau/],
   [4, /\bpads?\b|atmos|ambient|sweep|\bwarm pad/],
   [5, /\blead|\bsaw|square|synth|moog|analog|pulse/],
-  [12, /\bfx\b|efeito|noise|helicopter|applause|seashore|gunshot/],
+  [12, /\bfx\b|efeito/],
   [14, /timpani|t[ií]mpano|conga|bongo|taiko|percuss|agogo|steel ?drum|woodblock/],
   [0, /piano|grand|upright|steinway|honky|harpsi|cravo|kronos|montage|motif|\bnord\b|\bcp ?\d/],
 ];
@@ -63,16 +63,18 @@ function familiaGM(p) {
   if (p === 47) return 14;
   if (p <= 51) return 3;
   if (p <= 54) return 7;
-  if (p === 55) return 12;
+  if (p === 55) return 3;              // orchestra hit
   if (p <= 63) return 7;
   if (p <= 79) return 10;
   if (p <= 87) return 5;
-  if (p <= 95) return 4;
-  if (p <= 103) return 12;
+  if (p <= 103) return 4;              // 88-95 pads e 96-103 efeitos de sintetizador (soam como pads)
   if (p <= 111) return 13;
   if (p <= 119) return 14;
-  return 12;
+  return null;                         // 120-127: barulhos (traste, respiracao, mar, passaro, telefone...)
 }
+// efeitos sonoros que nao sao instrumentos: ficam fora dos pads
+const BARULHO = /fret ?noise|breath ?noise|seashore|\bbird|tweet|telephone|phone ?ring|helicopter|applause|aplauso|gun ?shot|\btiro\b|explos|thunder|trov[aã]o|scratch|\bsfx\b|footstep|\bdoor\b|car[- ]?(pass|engine|crash|stop)|\btrain\b|\bjet\b|\bdog\b|\bhorse|laugh|scream|heart ?beat|\bclock\b|siren|sirene/;
+const ehBarulho = (nome) => BARULHO.test(plano(nome));
 
 /** Familia de cada timbre de um arquivo: numero 0-15 ou 'bateria'. */
 export function familiasAuto(pasta, arquivo, timbres) {
@@ -83,11 +85,14 @@ export function familiasAuto(pasta, arquivo, timbres) {
   const n = timbres.length;
   const soBateria = n > 0 && timbres.every((t) => t.banco >= 128);
   return timbres.map((t) => {
+    if (ehBarulho(t.nome)) return null;
+    if (n >= 16 && t.banco < 128 && t.prog >= 120 && !familiaDoNome(t.nome)) return null;
+    if (t.banco >= 128 && t.prog === 56 && n >= 16) return null;          // kit de efeitos do GM
     if (daPasta === 'bateria' || t.banco >= 128 || soBateria) return 'bateria';
     if (daPasta !== null) return daPasta;
     let f = familiaDoNome(t.nome);
     if (f === null && n <= 4) f = familiaDoNome(base);
-    if (f === null && n >= 16) f = familiaGM(t.prog);
+    if (f === null && n >= 16) return familiaGM(t.prog);
     if (f === null) f = familiaDoNome(base);
     return f === null ? 15 : f;
   });

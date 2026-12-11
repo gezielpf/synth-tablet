@@ -34,6 +34,7 @@ const PARAM_INI = { 'Filtro': 127, 'Ataque': 0, 'Release': 0, 'Reverb': 20, 'Res
   'Andamento': 51, 'Vol bateria': 100, 'Vol fundo': 80 };
 const BTN = { FADER0: 0x25, TRACK_DIR: 0x66, TRACK_ESQ: 0x67, SCENE: 0x68, FUNCAO: 0x69, PLAY: 0x73, STOP: 0x74, REC: 0x75,
   METRO: 0x4C, PAD_CIMA: 0x6A, PAD_BAIXO: 0x6B, PAG: [0x33, 0x34], MEM: [0x4A, 0x4D, 0x4B, 0x76] };
+const NMEM = 8;                        // memorias na tela; no teclado: 1-4, e 5-8 segurando o botao do 9o fader
 const SEGURA_FAM = 450, MEM_GRAVA = 3000, MEM_APAGA = 10000;
 const CHAVE = 'synth-tablet-estado';
 
@@ -67,7 +68,7 @@ const E = {
   parts: FAMILIAS.map((f, i) => ({ on: i === 0, vol: i === 0 ? 100 : 0, mao: i === 6 ? 'esq' : 'dir', som: null, pagina: 0 })),
   sel: 0, grupo: 0, geral: 100, params: { ...PARAM_INI }, paginaKnobs: 0,
   split: { on: false, ponto: 60 }, pedalModo: 'substituir', maxVozes: 256, latencia: 'normal',
-  memorias: [null, null, null, null], memAtual: -1,
+  memorias: [null, null, null, null, null, null, null, null], memAtual: -1,
   fundo: { on: false, tom: 0, som: null }, bateria: { som: null },
   metro: { on: false }, aba: 'sons',
   nativo: { buffer: 'auto', reverb: 2, calculo: 4, nucleos: true },
@@ -81,7 +82,7 @@ function carregarEstado() {
     if (s.params) Object.assign(E.params, s.params);
     if (s.split) Object.assign(E.split, s.split);
     if (s.nativo) Object.assign(E.nativo, s.nativo);
-    if (Array.isArray(s.memorias)) E.memorias = s.memorias.slice(0, 4).concat([null, null, null, null]).slice(0, 4);
+    if (Array.isArray(s.memorias)) E.memorias = s.memorias.slice(0, NMEM).concat(Array(NMEM).fill(null)).slice(0, NMEM);
     if (s.fundo) { E.fundo.tom = s.fundo.tom || 0; E.fundo.som = s.fundo.som || null; }
     if (s.bateria) E.bateria.som = s.bateria.som || null;
   } catch (e) {}
@@ -114,7 +115,8 @@ function variacoes(fam) {
   const out = [];
   // no app: arquivos de um instrumento so primeiro (os maiores antes), bancos completos depois
   const qtd = (a) => (bib.sf.get(a.nome) || { timbres: [] }).timbres.length;
-  const arqs = NATIVO ? [...bib.arquivos].sort((a, b) => (qtd(a) > 8) - (qtd(b) > 8) || b.mb - a.mb || a.nome.localeCompare(b.nome, 'pt-BR')) : bib.arquivos;
+  const arqs = NATIVO ? [...bib.arquivos].sort((a, b) => (qtd(a) > 8) - (qtd(b) > 8) || b.mb - a.mb || a.nome.length - b.nome.length || a.nome.localeCompare(b.nome, 'pt-BR')) : bib.arquivos;
+  const vistos = new Set();             // no app: o mesmo nome aparece uma vez so (o primeiro fica)
   for (const a of arqs) {
     const sf = bib.sf.get(a.nome);
     if (!sf) continue;
@@ -122,6 +124,12 @@ function variacoes(fam) {
     sf.timbres.forEach((t, i) => {
       if (bib.famTimbre(a.nome, i) !== fam) return;
       const nome = sf.timbres.length === 1 || !t.nome ? rotulo : t.nome;
+      if (NATIVO) {
+        const chave = nome.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const copia = 'arq:' + sf.bytesAmostras + '|' + t.banco + '|' + t.prog + '|' + t.nome;   // mesmo arquivo em outra pasta
+        if (vistos.has(chave) || vistos.has(copia)) return;
+        vistos.add(chave); vistos.add(copia);
+      }
       out.push({ arq: a.nome, t: i, nome });
     });
   }
@@ -548,7 +556,9 @@ function dawMidi(st, d1, d2) {
     if (d2) familiaApertou(i); else familiaSoltou(i);
     return;
   }
-  const mem = BTN.MEM.indexOf(d1);
+  let mem = BTN.MEM.indexOf(d1);
+  if (mem >= 0 && b9.segurando) { b9.usado = true; mem += 4; }
+  if (mem >= 0 && d2 === 0 && !memTimers.has(mem) && memTimers.has(mem + 4)) mem += 4;   // soltou o 9o antes
   if (mem >= 0) { if (d2) memApertou(mem, (f) => desenharMemProgresso(mem, f)); else { memSoltou(mem); desenharMemProgresso(mem, 0); } return; }
   if (!d2) return;
   if (d1 === BTN.TRACK_DIR) setGrupo(E.grupo + 1);
@@ -595,7 +605,7 @@ function pintar() {
     lk.enviar([0xB0, BTN.PLAY, E.fundo.on ? COR.VERDE : COR.OFF]);
     lk.enviar([0xB0, BTN.METRO, E.metro.on ? COR.BRANCO : COR.OFF]);
     lk.enviar([0xB0, BTN.REC, grav.on ? COR.VERMELHO : COR.OFF]);
-    BTN.MEM.forEach((cc, n) => lk.enviar([0xB0, cc, E.memAtual === n ? COR.VERDE : (E.memorias[n] ? COR.BRANCO : COR.OFF)]));
+    BTN.MEM.forEach((cc, n) => lk.enviar([0xB0, cc, E.memAtual === n ? COR.VERDE : E.memAtual === n + 4 ? COR.CIANO : (E.memorias[n] ? COR.BRANCO : COR.OFF)]));
   }, 30);
 }
 
@@ -832,7 +842,7 @@ function desenharAgora() {
   // base
   document.querySelectorAll('.mem').forEach((b, n) => { b.classList.toggle('tem', !!E.memorias[n]); b.classList.toggle('atual', E.memAtual === n); });
   $('b-dividir').classList.toggle('ligado', E.split.on);
-  $('b-ponto').textContent = esperandoPonto ? 'Toque a tecla…' : 'Ponto: ' + nomeNota(E.split.ponto);
+  $('b-ponto').textContent = esperandoPonto ? 'Tecla…' : nomeNota(E.split.ponto);
   $('b-ponto').classList.toggle('ligado', esperandoPonto);
   $('b-metro').classList.toggle('ligado', E.metro.on);
   $('b-gravar').classList.toggle('gravando', grav.on);
@@ -841,7 +851,7 @@ function desenharAgora() {
   $('b-fundo').classList.toggle('ligado', E.fundo.on);
   $('b-fundo').textContent = E.fundo.on ? '■ Fundo em ' + TONS[E.fundo.tom] : '▶ Fundo';
   $('dica').textContent = esperandoPonto ? 'Toque no teclado a tecla onde começa a mão direita.'
-    : (E.split.on ? 'Teclado dividido em ' + nomeNota(E.split.ponto) + '. A etiqueta embaixo de cada família escolhe o lado: dir., esq. ou ambas.' : 'Memórias: toque chama, 3 s segurando grava, 10 s apaga.');
+    : (E.split.on ? 'Dividido em ' + nomeNota(E.split.ponto) + '. A etiqueta embaixo da família escolhe o lado.' : 'Memória: toque chama, 3 s grava, 10 s apaga.');
 }
 function rodape(titulo, param, vs, atual, escolher) {
   const rod = $('pads-rodape');
@@ -867,7 +877,7 @@ function escurecer(hex) {
 
 // ------------------------------------------------------------ janela de sons
 async function abrirSons() { $('j-sons').classList.add('aberta'); await desenharSons(); }
-const NOMES_FAM = (f) => f === 'bateria' ? 'Bateria' : (FAMILIAS[f] ? FAMILIAS[f].curto : '?');
+const NOMES_FAM = (f) => f === 'bateria' ? 'Bateria' : f === null ? 'efeitos de fora' : (FAMILIAS[f] ? FAMILIAS[f].curto : '?');
 async function desenharSonsNativo() {
   const lista = $('js-lista');
   if (!bib.arquivos.length) lista.innerHTML = '<div class="vazio-lista">Nenhum som ainda. Toque em "Adicionar pasta inteira" e escolha a pasta onde estão os seus SF2 (pode ter subpastas). Os sons vão sozinhos para as famílias, pelo nome das pastas e dos sons.</div>';
