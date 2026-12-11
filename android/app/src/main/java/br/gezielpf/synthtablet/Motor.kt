@@ -27,5 +27,7 @@ object Motor {
     @JvmStatic external fun automatico(on: Boolean)
     @JvmStatic external fun buffer(rajadas: Int)
     @JvmStatic external fun zerar()
+    @JvmStatic external fun gravarIniciar(fd: Int): Boolean
+    @JvmStatic external fun gravarParar(): Double
     @JvmStatic external fun info(): String
 }

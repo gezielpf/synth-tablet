@@ -6,6 +6,7 @@
 #include <oboe/Oboe.h>
 #include <fluidsynth.h>
 #include <android/log.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -209,6 +210,60 @@ static inline void metronomo(float *io, int n) {
     }
 }
 
+// ------------------------------------------------------------ gravacao
+// O som que sai (sem o clique do metronomo) vai para uma fila; outra linha escreve o WAV.
+static const int FILA_GRAV = 48000 * 2 * 20;          // 20 s de folga
+static std::vector<float> filaGrav(FILA_GRAV);
+static std::atomic<long long> gravEscrito{0}, gravLido{0};
+static std::atomic<bool> gravando{false};
+static std::atomic<long long> gravPerdido{0};
+static std::thread linhaGrav;
+static int fdGrav = -1;
+static long long bytesGrav = 0;
+
+static inline void gravar(const float *io, int n) {
+    if (!gravando.load(std::memory_order_relaxed)) return;
+    long long w = gravEscrito.load(std::memory_order_relaxed), r = gravLido.load(std::memory_order_acquire);
+    if (w - r + 2 * n > FILA_GRAV) { gravPerdido += n; return; }
+    for (int i = 0; i < 2 * n; i++) filaGrav[(w + i) % FILA_GRAV] = io[i];
+    gravEscrito.store(w + 2 * n, std::memory_order_release);
+}
+
+static void cabecalhoWav(int fd, long long dados) {
+    unsigned char h[44];
+    auto u32 = [&](int o, uint32_t v) { h[o] = v; h[o + 1] = v >> 8; h[o + 2] = v >> 16; h[o + 3] = v >> 24; };
+    auto u16 = [&](int o, uint16_t v) { h[o] = v; h[o + 1] = v >> 8; };
+    std::memcpy(h, "RIFF", 4); u32(4, (uint32_t) (36 + dados)); std::memcpy(h + 8, "WAVEfmt ", 8);
+    u32(16, 16); u16(20, 1); u16(22, 2); u32(24, taxa); u32(28, taxa * 4); u16(32, 4); u16(34, 16);
+    std::memcpy(h + 36, "data", 4); u32(40, (uint32_t) dados);
+    pwrite(fd, h, 44, 0);
+}
+
+static void escritor() {
+    std::vector<int16_t> pcm(8192);
+    while (true) {
+        long long w = gravEscrito.load(std::memory_order_acquire), r = gravLido.load();
+        if (w == r) {
+            if (!gravando.load()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            continue;
+        }
+        long long n = std::min<long long>(w - r, (long long) pcm.size());
+        for (long long i = 0; i < n; i++) {
+            float v = filaGrav[(r + i) % FILA_GRAV];
+            v = v > 1.f ? 1.f : (v < -1.f ? -1.f : v);
+            pcm[i] = (int16_t) std::lrintf(v * 32767.f);
+        }
+        ssize_t ok = write(fdGrav, pcm.data(), n * 2);
+        if (ok > 0) bytesGrav += ok;
+        gravLido.store(r + n, std::memory_order_release);
+    }
+    cabecalhoWav(fdGrav, bytesGrav);
+    fsync(fdGrav);
+    close(fdGrav);
+    fdGrav = -1;
+}
+
 // ------------------------------------------------------------ saida (Oboe)
 static bool abrir();
 
@@ -242,6 +297,7 @@ public:
         for (int s2 = 0; s2 < n; s2++) { float gg = g0 + dg * (s2 + 1); out[2 * s2] *= gg; out[2 * s2 + 1] *= gg; }
         ganhoAtual = alvo;
         limitar(out, n);
+        gravar(out, n);
         metronomo(out, n);
         long long dt = agoraNs() - t0;
         nsSoma += dt;
@@ -587,6 +643,28 @@ JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_zerar(JNIEnv *, jclass
     picoNs = 0; vozesNoPico = 0; vozesMax = 0;
 }
 
+// comeca a gravar no arquivo aberto pelo Android (o motor fica com uma copia do descritor)
+JNIEXPORT jboolean JNICALL Java_br_gezielpf_synthtablet_Motor_gravarIniciar(JNIEnv *, jclass, jint fd) {
+    if (gravando.load() || linhaGrav.joinable() || taxa <= 0) return false;
+    fdGrav = dup(fd);
+    if (fdGrav < 0) return false;
+    bytesGrav = 0; gravPerdido = 0;
+    cabecalhoWav(fdGrav, 0);
+    lseek(fdGrav, 44, SEEK_SET);
+    gravLido = gravEscrito.load();
+    gravando = true;
+    linhaGrav = std::thread(escritor);
+    return true;
+}
+
+// para de gravar e fecha o arquivo; devolve os segundos gravados
+JNIEXPORT jdouble JNICALL Java_br_gezielpf_synthtablet_Motor_gravarParar(JNIEnv *, jclass) {
+    if (!linhaGrav.joinable()) return 0;
+    gravando = false;
+    linhaGrav.join();
+    return taxa > 0 ? bytesGrav / 4.0 / taxa : 0;
+}
+
 // medidas para o painel, em JSON
 JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_info(JNIEnv *env, jclass) {
     std::lock_guard<std::mutex> g(mStream);
@@ -605,14 +683,15 @@ JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_info(JNIEnv *env, j
     snprintf(s, sizeof s,
              "{\"taxa\":%d,\"rajada\":%d,\"buffer\":%d,\"bufferMs\":%.1f,\"atraso\":%.1f,\"api\":\"%s\",\"baixo\":%s,\"exclusivo\":%s,"
              "\"falhas\":%lld,\"falhasDesde\":%lld,\"reaberturas\":%d,\"vozes\":%d,\"picoVozes\":%d,\"carga\":%.0f,\"pior\":%.0f,"
-             "\"picoPior\":%.0f,\"picoMs\":%.2f,\"vozesNoPico\":%d,\"auto\":%s,\"nucleo\":%d,\"ghz\":%.2f,\"rapidos\":\"%s\"}",
+             "\"picoPior\":%.0f,\"picoMs\":%.2f,\"vozesNoPico\":%d,\"auto\":%s,\"nucleo\":%d,\"ghz\":%.2f,\"rapidos\":\"%s\",\"gravando\":%s}",
              sr, burst, buf, sr > 0 ? buf * 1000.0 / sr : 0, lat ? lat.value() : -1.0,
              stream->getAudioApi() == oboe::AudioApi::AAudio ? "AAudio" : "OpenSL ES",
              stream->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? "true" : "false",
              stream->getSharingMode() == oboe::SharingMode::Exclusive ? "true" : "false",
              falhas, falhas - falhasBase.load(), reaberturas.load(), v, vozesMax.load(),
              jan > 0 ? 100.0 * soma / jan : 0, 100.0 * mx / rajadaNs, 100.0 * picoNs.load() / rajadaNs, picoNs.load() / 1e6,
-             vozesNoPico.load(), automatico ? "true" : "false", ca, ca >= 0 ? freqAgora(ca) / 1e6 : 0, descRapidos.c_str());
+             vozesNoPico.load(), automatico ? "true" : "false", ca, ca >= 0 ? freqAgora(ca) / 1e6 : 0, descRapidos.c_str(),
+             gravando.load() ? "true" : "false");
     return env->NewStringUTF(s);
 }
 

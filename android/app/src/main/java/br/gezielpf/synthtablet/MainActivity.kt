@@ -3,6 +3,7 @@ package br.gezielpf.synthtablet
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -10,6 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -20,6 +23,10 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -34,6 +41,8 @@ class MainActivity : Activity(), Teclado.Ouvinte {
     private val carregador = Executors.newSingleThreadExecutor()
     private val importador = Executors.newSingleThreadExecutor()
     private var inicio = ""
+    private var gravacao: Pair<Uri?, ParcelFileDescriptor>? = null
+    private var nomeGravacao = ""
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,7 +83,48 @@ class MainActivity : Activity(), Teclado.Ouvinte {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { js("window.nativoVoltar && window.nativoVoltar()") }   // so fecha janelas: nao sai sem querer
 
-    override fun onDestroy() { teclado.desligarDaw(); super.onDestroy() }
+    override fun onDestroy() { pararGravacao(); teclado.desligarDaw(); super.onDestroy() }
+
+    // ------------------------------------------------------------ gravacao (WAV na pasta Musica/Synth Tablet)
+    @Synchronized private fun comecarGravacao(): JSONObject {
+        if (gravacao != null) return JSONObject().put("ok", true).put("nome", nomeGravacao)
+        val nome = "gravacao-" + SimpleDateFormat("yyyy-MM-dd-HH'h'mm'm'ss's'", Locale.US).format(Date()) + ".wav"
+        try {
+            val (uri, pfd) = if (Build.VERSION.SDK_INT >= 29) {
+                val v = ContentValues().apply {
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, nome)
+                    put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/Synth Tablet")
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
+                }
+                val u = contentResolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v)
+                    ?: throw Exception("o Android não criou o arquivo")
+                u to (contentResolver.openFileDescriptor(u, "rw") ?: throw Exception("não abriu o arquivo"))
+            } else {
+                val dir = File(getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "").apply { mkdirs() }
+                null to ParcelFileDescriptor.open(File(dir, nome), ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_READ_WRITE)
+            }
+            if (!Motor.gravarIniciar(pfd.fd)) { pfd.close(); uri?.let { contentResolver.delete(it, null, null) }; throw Exception("o motor não começou") }
+            gravacao = uri to pfd
+            nomeGravacao = nome
+            return JSONObject().put("ok", true).put("nome", nome)
+        } catch (e: Exception) {
+            return JSONObject().put("ok", false).put("erro", e.message ?: "erro")
+        }
+    }
+
+    @Synchronized private fun pararGravacao(): JSONObject {
+        val g = gravacao ?: return JSONObject().put("ok", false)
+        val seg = Motor.gravarParar()
+        runCatching { g.second.close() }
+        g.first?.let { u ->
+            if (seg < 0.5) runCatching { contentResolver.delete(u, null, null) }
+            else runCatching { contentResolver.update(u, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null) }
+        }
+        gravacao = null
+        return JSONObject().put("ok", true).put("segundos", seg).put("nome", nomeGravacao)
+            .put("pasta", if (Build.VERSION.SDK_INT >= 29) "Música/Synth Tablet" else "pasta do app")
+    }
 
     // ------------------------------------------------------------ para o painel
     private fun js(codigo: String) { ui.post { if (::web.isInitialized) web.evaluateJavascript(codigo, null) } }
@@ -179,6 +229,8 @@ class MainActivity : Activity(), Teclado.Ouvinte {
                     .put("ms", System.currentTimeMillis() - t0))
             }
         }
+        @JavascriptInterface fun gravar(): String = comecarGravacao().toString()
+        @JavascriptInterface fun pararGravar(): String = pararGravacao().toString()
         @JavascriptInterface fun memoria(): String {
             val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }

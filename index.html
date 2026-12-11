@@ -100,6 +100,8 @@ input[type=range]{accent-color:var(--ambar);width:100%;height:32px}
 .mem i{position:absolute;left:0;bottom:0;height:4px;width:0;background:var(--ambar)}
 #dica{align-self:center;font-size:14px;color:var(--fraca);line-height:1.3;padding:0 8px}
 #bloco-div,#bloco-metro{display:grid;grid-template-columns:auto auto;gap:8px}
+html.nativo #bloco-metro{grid-template-columns:auto auto auto}
+#b-gravar{min-width:118px} #b-gravar.gravando{background:#5a1712;border-color:#ff5c4d;color:#ffd9d4}
 #bpm{width:74px;font-family:var(--visor);font-size:20px;text-align:center;color:var(--ambar);background:var(--vidro);border:1px solid #33383f;border-radius:8px}
 
 /* ---- janelas */
@@ -185,7 +187,7 @@ html.nativo .so-web{display:none!important}
     <button class="botao mem" data-m="3">Memória 4<i></i></button>
     <div id="dica">Memórias: toque chama, 3 s segurando grava, 10 s apaga.</div>
     <div id="bloco-div"><button class="botao" id="b-dividir">Dividir teclado</button><button class="botao" id="b-ponto">Ponto: C4</button></div>
-    <div id="bloco-metro"><button class="botao" id="b-metro">Metrônomo</button><input id="bpm" type="number" min="40" max="240" inputmode="numeric" aria-label="Andamento em BPM"></div>
+    <div id="bloco-metro"><button class="botao" id="b-metro">Metrônomo</button><input id="bpm" type="number" min="40" max="240" inputmode="numeric" aria-label="Andamento em BPM"><button class="botao so-nativo" id="b-gravar">● Gravar</button></div>
   </div>
 </div>
 

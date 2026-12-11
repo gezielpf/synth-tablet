@@ -499,6 +499,29 @@ function setBpm(b) {
   enviarKnobs(); salvar(); desenhar();
 }
 
+// ------------------------------------------------------------ gravacao (so no app): WAV de tudo o que sai, menos o metronomo
+const grav = { on: false, ini: 0, timer: 0 };
+const tempoGrav = () => { const s = Math.floor((performance.now() - grav.ini) / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function alternarGravar() {
+  if (!NATIVO) { aviso('Gravação', 'só no app do tablet'); return; }
+  if (!grav.on) {
+    let r = {};
+    try { r = JSON.parse(window.Nativo.gravar()); } catch (e) {}
+    if (!r.ok) { aviso('Não gravou', r.erro || 'erro', 5000); return; }
+    grav.on = true; grav.ini = performance.now();
+    grav.timer = setInterval(() => { $('b-gravar').textContent = '■ ' + tempoGrav(); }, 500);
+    aviso('Gravando', 'REC de novo para parar');
+  } else {
+    let r = {};
+    try { r = JSON.parse(window.Nativo.pararGravar()); } catch (e) {}
+    grav.on = false; clearInterval(grav.timer);
+    const seg = Math.round(r.segundos || 0);
+    if (seg < 1) aviso('Gravação', 'curta demais, descartada', 3000);
+    else aviso('Gravação salva', Math.floor(seg / 60) + ':' + String(seg % 60).padStart(2, '0') + ' em ' + (r.pasta || 'Música'), 6000);
+  }
+  desenhar(); pintar();
+}
+
 // ------------------------------------------------------------ Launchkey (porta DAW)
 function dawMidi(st, d1, d2) {
   const tipo = st & 0xF0, ch = st & 0x0F;
@@ -535,6 +558,7 @@ function dawMidi(st, d1, d2) {
   else if (d1 === BTN.PLAY) tocarFundo();
   else if (d1 === BTN.STOP) pararFundo();
   else if (d1 === BTN.METRO) alternarMetro();
+  else if (d1 === BTN.REC) alternarGravar();
   else if (BTN.PAG.includes(d1)) { E.paginaKnobs = (E.paginaKnobs + 1) % PAGINAS.length; enviarKnobs(); aviso('Controles', 'página ' + (E.paginaKnobs + 1)); salvar(); desenhar(); }
   else if (d1 === BTN.PAD_CIMA) paginaPads(-1);
   else if (d1 === BTN.PAD_BAIXO) paginaPads(1);
@@ -570,6 +594,7 @@ function pintar() {
     lk.enviar([0xB0, BTN.FUNCAO, E.aba === 'fundo' ? COR.LARANJA : COR.OFF]);
     lk.enviar([0xB0, BTN.PLAY, E.fundo.on ? COR.VERDE : COR.OFF]);
     lk.enviar([0xB0, BTN.METRO, E.metro.on ? COR.BRANCO : COR.OFF]);
+    lk.enviar([0xB0, BTN.REC, grav.on ? COR.VERMELHO : COR.OFF]);
     BTN.MEM.forEach((cc, n) => lk.enviar([0xB0, cc, E.memAtual === n ? COR.VERDE : (E.memorias[n] ? COR.BRANCO : COR.OFF)]));
   }, 30);
 }
@@ -604,6 +629,7 @@ function atualizarEstado() {
     f !== null ? ['Falhas', String(f), f > 0] : null,
     ['Memória', Math.round(som.mbUsados()) + ' MB', false],
     m.mudas ? ['Notas mudas', String(m.mudas), true] : null,
+    grav.on ? ['Gravando', tempoGrav(), true] : null,
   ].filter(Boolean);
   const chave = partes.map((x) => x.join('|')).join('/');
   if (chave === estadoAnt) return;
@@ -663,6 +689,7 @@ function montar() {
   $('b-dividir').onclick = alternarDivisao;
   $('b-ponto').onclick = () => { esperandoPonto = !esperandoPonto; if (NATIVO) window.Nativo.esperarPonto(esperandoPonto); aviso('Ponto de divisão', esperandoPonto ? 'toque a tecla no teclado' : 'cancelado', esperandoPonto ? 15000 : 1500); desenhar(); };
   $('b-metro').onclick = alternarMetro;
+  $('b-gravar').onclick = alternarGravar;
   $('bpm').addEventListener('change', (e) => setBpm(+e.target.value || 120));
   document.querySelectorAll('.mem').forEach((b) => {
     const n = +b.dataset.m;
@@ -808,6 +835,8 @@ function desenharAgora() {
   $('b-ponto').textContent = esperandoPonto ? 'Toque a tecla…' : 'Ponto: ' + nomeNota(E.split.ponto);
   $('b-ponto').classList.toggle('ligado', esperandoPonto);
   $('b-metro').classList.toggle('ligado', E.metro.on);
+  $('b-gravar').classList.toggle('gravando', grav.on);
+  if (!grav.on) $('b-gravar').textContent = '● Gravar';
   if (document.activeElement !== $('bpm')) $('bpm').value = bpm();
   $('b-fundo').classList.toggle('ligado', E.fundo.on);
   $('b-fundo').textContent = E.fundo.on ? '■ Fundo em ' + TONS[E.fundo.tom] : '▶ Fundo';
