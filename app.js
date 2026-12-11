@@ -3,7 +3,7 @@ import { Som } from './audio.js';
 import { Biblioteca } from './biblioteca.js';
 import { Launchkey, COR } from './launchkey.js';
 
-const VERSAO = 't1.4';
+const VERSAO = 't1.5';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------ constantes
@@ -857,10 +857,9 @@ async function salvarDiagnostico() {
     const blob = wav(d.L, d.R, som.ctx.sampleRate, JSON.stringify(info));
     const nome = 'diagnostico-' + new Date().toTimeString().slice(0, 8).replace(/:/g, '-') + '.wav';
     const arq = new File([blob], nome, { type: 'audio/wav' });
-    let enviado = false;
-    try { if (navigator.canShare && navigator.canShare({ files: [arq] })) { await navigator.share({ files: [arq], title: nome }); enviado = true; } } catch (e) {}
-    if (!enviado) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; document.body.appendChild(a); a.click(); a.remove(); }
-    aviso('Diagnóstico salvo', nome, 4000);
+    // vai direto para a pasta Downloads do tablet (o compartilhar abria uma conversa nova no Claude)
+    const a = document.createElement('a'); a.href = URL.createObjectURL(arq); a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+    aviso('Salvo em Downloads', nome, 5000);
   } catch (e) { aviso('Diagnóstico', 'não salvou: ' + (e.message || e), 4000); }
   salvandoDiag = false;
 }
