@@ -3,7 +3,7 @@ import { Som } from './audio.js';
 import { Biblioteca } from './biblioteca.js';
 import { Launchkey, COR } from './launchkey.js';
 
-const VERSAO = 't1.1';
+const VERSAO = 't1.2';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------ constantes
@@ -833,13 +833,19 @@ async function comecar() {
   lk = new Launchkey({ tecla: teclaMidi, daw: dawMidi, mudou: (setup) => { if (setup) { enviarKnobs(); avisoSom(); } pintar(); desenhar(); } });
   $('ab-texto').textContent = 'Procurando o teclado…';
   try { await lk.conectar(); } catch (e) { console.warn(e); }
+  // os sons guardados abrem em segundo plano: o painel nunca fica preso nesta tela
   $('ab-texto').textContent = 'Abrindo os sons guardados…';
-  try { await bib.atualizar(); } catch (e) { console.warn(e); }
+  const abrindo = bib.atualizar((t) => { $('ab-texto').textContent = t; aviso('Sons', t, 4000, true); })
+    .catch((e) => { console.warn(e); aviso('Sons', 'não abriram: ' + (e.message || e), 6000); });
+  await Promise.race([abrindo, new Promise((r) => setTimeout(r, 6000))]);
   montar();
   aplicarTudo();
   $('abertura').style.display = 'none';
-  for (let i = 0; i < NP; i++) if (E.parts[i].on) await aplicarParte(i); else som.post({ t: 'timbre', ch: i, id: 0, regs: null });
+  for (let i = 0; i < NP; i++) som.post({ t: 'timbre', ch: i, id: 0, regs: null });   // som de teste ate o arquivo abrir
   enviarKnobs(); avisoSom(); pintar(); desenhar();
+  await abrindo;
+  for (let i = 0; i < NP; i++) if (E.parts[i].on) await aplicarParte(i);
+  avisoSom(); pintar(); desenhar();
   addEventListener('pagehide', () => { if (lk) lk.desligarDaw(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && som.ctx) som.ctx.resume(); });
 }

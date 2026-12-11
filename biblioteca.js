@@ -13,21 +13,27 @@ export class Biblioteca {
 
   async pasta() { return navigator.storage.getDirectory(); }
 
-  async atualizar() {
-    const dir = await this.pasta();
+  // progresso(texto) mostra o que esta sendo aberto; cada arquivo tem prazo para nao travar o app
+  async atualizar(progresso) {
+    const dir = await comPrazo(this.pasta(), 8000, 'a pasta de sons não abriu');
     const lista = [];
     for await (const [nome, h] of dir.entries()) {
-      if (h.kind !== 'file') continue;
-      const f = await h.getFile();
-      lista.push({ nome, mb: f.size / 1048576 });
+      if (h.kind !== 'file' || /\.crswap$/i.test(nome)) continue;     // .crswap = copia pela metade
+      try {
+        const f = await comPrazo(h.getFile(), 5000, 'arquivo travado');
+        lista.push({ nome, mb: f.size / 1048576 });
+      } catch (e) { lista.push({ nome, mb: 0 }); this.erros.set(nome, e.message || String(e)); }
     }
     lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     this.arquivos = lista;
+    let k = 0;
     for (const a of lista) {
+      k++;
       if (this.sf.has(a.nome) || this.erros.has(a.nome)) continue;
+      if (progresso) progresso(`Abrindo ${a.nome} (${k} de ${lista.length})`);
       try {
-        const f = await (await dir.getFileHandle(a.nome)).getFile();
-        this.sf.set(a.nome, await abrirSf2(f));
+        const f = await comPrazo((await dir.getFileHandle(a.nome)).getFile(), 5000, 'arquivo travado');
+        this.sf.set(a.nome, await comPrazo(abrirSf2(f), 20000, 'demorou demais para abrir'));
       } catch (e) { this.erros.set(a.nome, e.message || String(e)); }
       if (this.familia[a.nome] === undefined) this.familia[a.nome] = adivinharFamilia(a.nome);
     }
@@ -68,6 +74,10 @@ export class Biblioteca {
   }
 
   async pedirPermanente() { try { return await navigator.storage.persist(); } catch (e) { return false; } }
+}
+
+function comPrazo(p, ms, motivo) {
+  return Promise.race([p, new Promise((_, nao) => setTimeout(() => nao(new Error(motivo)), ms))]);
 }
 
 // familia pelo nome do arquivo (o usuario pode trocar depois)
