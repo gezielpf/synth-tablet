@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <time.h>
+#include "reverb_leve.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "SynthMotor", __VA_ARGS__)
 
@@ -27,6 +28,22 @@ static std::unique_ptr<oboe::LatencyTuner> afinador;
 // medidas do tempo de calculo do som em cada chamada (zeradas a cada leitura)
 static std::atomic<long long> nsSoma{0}, nsMax{0}, nsJanela{0};
 static std::atomic<int> chamadas{0};
+// picos guardados ate alguem apertar "Zerar medidas"
+static std::atomic<long long> picoNs{0};
+static std::atomic<int> vozesAgora{0}, vozesNoPico{0}, vozesMax{0};
+static std::atomic<long long> falhasBase{0};
+// reverb: 0 desligado, 1 leve (nosso, custo fixo), 2 completo (o do FluidSynth, custo cresce com as vozes)
+static std::atomic<int> modoReverb{1};
+static ReverbLeve reverbLeve;
+static std::atomic<float> wetLeve{0.5f};
+
+static inline void semDenormais() {
+#if defined(__aarch64__)
+    uint64_t f; asm volatile("mrs %0, fpcr" : "=r"(f)); asm volatile("msr fpcr, %0" :: "r"(f | (1ull << 24)));
+#elif defined(__arm__) && defined(__ARM_NEON)
+    uint32_t f; asm volatile("vmrs %0, fpscr" : "=r"(f)); asm volatile("vmsr fpscr, %0" :: "r"(f | (1u << 24)));
+#endif
+}
 
 static long long agoraNs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
 
@@ -36,10 +53,14 @@ class Retorno : public oboe::AudioStreamDataCallback, public oboe::AudioStreamEr
 public:
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream *s, void *data, int32_t n) override {
         long long t0 = agoraNs();
+        semDenormais();
         float *out = static_cast<float *>(data);
         if (sy) fluid_synth_write_float(sy, n, out, 0, 2, out, 1, 2);
         else std::memset(out, 0, sizeof(float) * n * 2);
+        if (modoReverb.load() == 1) { reverbLeve.wet = wetLeve.load(); reverbLeve.processar(out, n); }
         long long dt = agoraNs() - t0;
+        long long p = picoNs.load();
+        if (dt > p && picoNs.compare_exchange_strong(p, dt)) vozesNoPico = vozesAgora.load();
         nsSoma += dt; chamadas++;
         nsJanela += (long long) n * 1000000000LL / (s->getSampleRate() > 0 ? s->getSampleRate() : 48000);
         long long m = nsMax.load();
@@ -75,7 +96,7 @@ static bool abrir() {
     if (taxa > 0) b.setSampleRate(taxa)->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium);
     oboe::Result r = b.openStream(stream);
     if (r != oboe::Result::OK) { LOG("nao abriu a saida: %s", oboe::convertToText(r)); stream.reset(); return false; }
-    if (taxa == 0) taxa = stream->getSampleRate();
+    if (taxa == 0) { taxa = stream->getSampleRate(); reverbLeve.preparar(taxa); }
     stream->setBufferSizeInFrames(stream->getFramesPerBurst() * bursts.load());
     stream->setPerformanceHintEnabled(true);      // pede ao Android para dar CPU de sobra a linha do som
     afinador = std::make_unique<oboe::LatencyTuner>(*stream, stream->getFramesPerBurst() * 16);
@@ -93,7 +114,7 @@ JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_iniciar(JNIEnv *env
         fluid_settings_setint(st, "synth.polyphony", 256);
         fluid_settings_setint(st, "synth.midi-channels", 32);
         fluid_settings_setnum(st, "synth.gain", 0.6);
-        fluid_settings_setint(st, "synth.reverb.active", 1);
+        fluid_settings_setint(st, "synth.reverb.active", 0);
         fluid_settings_setint(st, "synth.chorus.active", 0);
         fluid_settings_setint(st, "synth.dynamic-sample-loading", 0);
         fluid_settings_setint(st, "synth.cpu-cores", 1);
@@ -168,12 +189,30 @@ JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_silencio(JNIEnv *, jcl
     if (sy) for (int c = 0; c < 32; c++) fluid_synth_all_sounds_off(sy, c);
 }
 
-JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_reverb(JNIEnv *, jclass, jboolean on) {
-    if (sy) fluid_synth_reverb_on(sy, -1, on ? 1 : 0);
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_reverb(JNIEnv *, jclass, jint modo) {
+    modoReverb = modo;
+    if (sy) fluid_synth_reverb_on(sy, -1, modo == 2 ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_reverbQuantidade(JNIEnv *, jclass, jfloat q) {
+    wetLeve = q;
 }
 
 JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_automatico(JNIEnv *, jclass, jboolean on) {
+    // ao ligar, o ajuste recomeca do menor buffer (ele so sabe aumentar)
+    if (on) {
+        std::lock_guard<std::mutex> g(mStream);
+        if (stream) stream->setBufferSizeInFrames(stream->getFramesPerBurst() * 2);
+        if (afinador) afinador->requestReset();
+    }
     automatico = on;
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_zerar(JNIEnv *, jclass) {
+    std::lock_guard<std::mutex> g(mStream);
+    auto x = stream ? stream->getXRunCount() : oboe::ResultWithValue<int32_t>(0);
+    falhasBase = (long long) (x ? x.value() : 0) + xrunsAntes.load();
+    picoNs = 0; vozesNoPico = 0; vozesMax = 0;
 }
 
 JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_buffer(JNIEnv *, jclass, jint b) {
@@ -192,15 +231,21 @@ JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_info(JNIEnv *env, j
     int burst = stream->getFramesPerBurst(), buf = stream->getBufferSizeInFrames();
     long long soma = nsSoma.exchange(0), mx = nsMax.exchange(0), jan = nsJanela.exchange(0);
     int ch = chamadas.exchange(0);
+    int v = sy ? fluid_synth_get_active_voice_count(sy) : 0;
+    vozesAgora = v;
+    if (v > vozesMax) vozesMax = v;
+    long long falhas = (long long) (x ? x.value() : 0) + xrunsAntes.load();
+    double rajadaNs = burst > 0 ? 1e9 * burst / stream->getSampleRate() : 1;
     double carga = jan > 0 ? 100.0 * soma / jan : 0;           // % do tempo de som gasto calculando
     double pior = burst > 0 ? 100.0 * mx / (1e9 * burst / stream->getSampleRate()) : 0;   // pior chamada, % de uma rajada
-    snprintf(s, sizeof s, "%d Hz|%d|%d|%.1f|%s|%s|%s|%lld|%d|%d|%.0f|%.0f|%.2f|%d",
+    snprintf(s, sizeof s, "%d Hz|%d|%d|%.1f|%s|%s|%s|%lld|%d|%d|%.0f|%.0f|%.2f|%d|%.0f|%.2f|%d|%d|%lld|%.2f",
              stream->getSampleRate(), burst, buf, lat ? lat.value() : -1.0,
              stream->getAudioApi() == oboe::AudioApi::AAudio ? "AAudio" : "OpenSL ES",
              stream->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? "baixo atraso" : "comum",
              stream->getSharingMode() == oboe::SharingMode::Exclusive ? "exclusivo" : "compartilhado",
-             (long long) (x ? x.value() : 0) + xrunsAntes.load(), reaberturas.load(),
-             sy ? fluid_synth_get_active_voice_count(sy) : 0, carga, pior, mx / 1e6, automatico ? 1 : 0);
+             falhas, reaberturas.load(), v, carga, pior, mx / 1e6, automatico ? 1 : 0,
+             100.0 * picoNs.load() / rajadaNs, picoNs.load() / 1e6, vozesNoPico.load(), vozesMax.load(),
+             falhas - falhasBase.load(), rajadaNs / 1e6);
     return env->NewStringUTF(s);
 }
 

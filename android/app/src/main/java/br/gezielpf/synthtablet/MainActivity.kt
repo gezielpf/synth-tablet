@@ -41,7 +41,7 @@ class MainActivity : Activity() {
     private var nomeArquivo = ""
     private var rajadas = 4
     private var auto = true
-    private var comReverb = true
+    private var modoReverb = 1      // 0 desligado, 1 leve, 2 completo
     private val historicoFalhas = ArrayDeque<Pair<Long, Long>>()
     private lateinit var bAuto: Button
     private lateinit var bReverb: Button
@@ -60,10 +60,11 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("synth", Context.MODE_PRIVATE)
         rajadas = prefs.getInt("rajadas", 4)
         auto = prefs.getBoolean("auto", true)
-        comReverb = prefs.getBoolean("reverb", true)
+        modoReverb = prefs.getInt("modoReverb", 1)
         Motor.buffer(rajadas)
         Motor.automatico(auto)
-        Motor.reverb(comReverb)
+        Motor.reverb(modoReverb)
+        Motor.reverbQuantidade(prefs.getInt("reverbQtd", 50) / 100f)
         mostrarBuffer()
         prefs.getString("ultimo", null)?.let { caminho ->
             if (File(caminho).exists()) carregar(caminho, prefs.getInt("timbre", 0))
@@ -111,9 +112,23 @@ class MainActivity : Activity() {
             addView(volume, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             bAuto = botao("") { alternarAuto() }
             bReverb = botao("") { alternarReverb() }
-            addView(linha(texto("Buffer", 18f), botao("−") { mudarBuffer(-1) }, tBuffer, botao("+") { mudarBuffer(1) }, bAuto, bReverb))
+            addView(linha(texto("Buffer", 18f), botao("−") { mudarBuffer(-1) }, tBuffer, botao("+") { mudarBuffer(1) }, bAuto, bReverb,
+                botao("Zerar medidas") { Motor.zerar(); historicoFalhas.clear() }))
+            val qtd = SeekBar(this@MainActivity).apply {
+                max = 100; progress = getSharedPreferences("synth", Context.MODE_PRIVATE).getInt("reverbQtd", 50)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                        Motor.reverbQuantidade(p / 100f)
+                        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putInt("reverbQtd", p).apply()
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar?) {}
+                    override fun onStopTrackingTouch(s: SeekBar?) {}
+                })
+            }
+            addView(texto("Quantidade do reverb leve", 18f))
+            addView(qtd, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(tSaida)
-            addView(texto("Toque bastante, com pedal. Depois me mande uma foto desta tela tocando (a linha das falhas, da carga e da pior chamada).", 16f, Color.rgb(142, 148, 155)))
+            addView(texto("Aperte Zerar medidas, toque bastante com pedal até passar de 200 vozes, pare e tire uma foto. Faça isso com o reverb leve e com o completo.", 16f, Color.rgb(142, 148, 155)))
         }
         setContentView(raiz)
     }
@@ -121,7 +136,7 @@ class MainActivity : Activity() {
     private fun mostrarBuffer() {
         tBuffer.text = if (auto) "automático" else "$rajadas rajada(s)"
         bAuto.text = if (auto) "Automático: ligado" else "Automático: desligado"
-        bReverb.text = if (comReverb) "Reverb: ligado" else "Reverb: desligado"
+        bReverb.text = when (modoReverb) { 1 -> "Reverb: leve"; 2 -> "Reverb: completo"; else -> "Reverb: desligado" }
     }
 
     private fun mudarBuffer(d: Int) {
@@ -142,15 +157,15 @@ class MainActivity : Activity() {
     }
 
     private fun alternarReverb() {
-        comReverb = !comReverb
-        Motor.reverb(comReverb)
-        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putBoolean("reverb", comReverb).apply()
+        modoReverb = (modoReverb + 1) % 3
+        Motor.reverb(modoReverb)
+        getSharedPreferences("synth", Context.MODE_PRIVATE).edit().putInt("modoReverb", modoReverb).apply()
         mostrarBuffer()
     }
 
     private fun atualizar() {
         val p = Motor.info().split("|")
-        if (p.size >= 14) {
+        if (p.size >= 20) {
             val agora = System.currentTimeMillis()
             val total = p[7].toLongOrNull() ?: 0
             historicoFalhas.addLast(agora to total)
@@ -161,7 +176,8 @@ class MainActivity : Activity() {
             tSaida.text = "Saída: ${p[0]} · ${p[4]} · ${p[5]} · ${p[6]} · rajada ${p[1]} quadros · buffer ${p[2]} (" +
                 String.format("%.1f", bufMs) + " ms)${if (p[13] == "1") " automático" else ""} · atraso ${p[3]} ms\n" +
                 "Falhas nos últimos 10 s: $recentes (total $total) · carga média ${p[10]}% · pior chamada ${p[11]}% de uma rajada (${p[12]} ms) · vozes ${p[9]}" +
-                (if (p[8] != "0") " · saída reaberta ${p[8]}x" else "")
+                (if (p[8] != "0") " · saída reaberta ${p[8]}x" else "") + "\n" +
+                "Desde o último Zerar: pior chamada ${p[14]}% de uma rajada (${p[15]} ms, com ${p[16]} vozes) · máximo de vozes ${p[17]} · falhas ${p[18]}"
             if (auto) tBuffer.text = "automático"
         } else tSaida.text = p.joinToString(" ")
         tTeclado.text = if (nomeTeclado.isEmpty()) "Teclado: nenhum encontrado (conecte o Launchkey)" else "Teclado: $nomeTeclado · ${notas.get()} notas recebidas"
