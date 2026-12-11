@@ -3,7 +3,7 @@ import { Som } from './audio.js';
 import { Biblioteca } from './biblioteca.js';
 import { Launchkey, COR } from './launchkey.js';
 
-const VERSAO = 't1.5';
+const VERSAO = 't1.6';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------ constantes
@@ -164,10 +164,10 @@ function aplicarParam(nome, v) {
   if (nome === 'Filtro' || nome === 'Ressonância') {
     const mult = Math.pow(2, ((P['Filtro'] - 127) / 127 * 7000) / 1200);
     const q = P['Ressonância'] / 127 * 24;
-    for (let c = 0; c < NP; c++) som.post({ t: 'filtro', ch: c, v: mult, q });
+    som.post({ t: 'filtro16', v: mult, q });
   } else if (nome === 'Ataque' || nome === 'Release') {
     const atk = Math.pow(2, P['Ataque'] / 127 * 10), rel = Math.pow(2, P['Release'] / 127 * 4);
-    for (let c = 0; c < NP; c++) som.post({ t: 'env', ch: c, atk, rel });
+    som.post({ t: 'env16', atk, rel });
   } else if (nome === 'Reverb') som.setReverb(v);
   else if (nome === 'Graves' || nome === 'Médios' || nome === 'Agudos') som.setEq(nome.normalize('NFD').replace(/[̀-ͯ]/g, ''), (v - 64) / 64 * 9);
   else if (nome === 'Andamento') { if (E.metro.on) reiniciarMetro(); }
@@ -261,7 +261,7 @@ function teclaMidi(st, d1, d2) {
   if (tipo === 0x90 && d2 > 0) noteOn(d1, d2);
   else if (tipo === 0x80 || tipo === 0x90) noteOff(d1);
   else if (tipo === 0xB0 && d1 === 64) setPedal(d2 >= 64);
-  else if (tipo === 0xE0) { const v = ((d2 << 7) | d1) - 8192; for (let c = 0; c < NP; c++) som.post({ t: 'bend', ch: c, v: v / 8192 }); }
+  else if (tipo === 0xE0) { const v = ((d2 << 7) | d1) - 8192; som.post({ t: 'bend16', v: v / 8192 }); }
 }
 
 // ------------------------------------------------------------ familias, divisao, grupos
@@ -818,7 +818,7 @@ async function desenharConfig() {
   $('jc-teclado').textContent = lk ? lk.descricao() + (lk.sysex ? '' : ' · sem permissão para o visor do teclado') : 'Teclado não iniciado';
   const ligadas = E.parts.map((p, i) => p.on ? FAMILIAS[i].curto + (p.som ? '' : ' (som de teste)') + (carregandoParte.has(i) ? ' (carregando)' : '') : null).filter(Boolean);
   const m = som.medidor;
-  $('jc-som').textContent = `Som ${som.ctx ? som.ctx.state : 'desligado'}${som.relatos ? '' : ' (motor sem resposta)'} · ${som.ctx ? som.ctx.sampleRate : 0} Hz · famílias ligadas: ${ligadas.join(', ') || 'nenhuma'} · vozes agora ${m.vozes}, pico ${m.picoVozes} · arquivos na memória: ${[...som.bancos.keys()].join(', ') || 'nenhum'}${m.mudas ? ` · notas mudas: ${m.mudas} (última: família ${FAMILIAS[m.ultimaMuda[0]] ? FAMILIAS[m.ultimaMuda[0]].curto : m.ultimaMuda[0]}, tecla ${nomeNota(m.ultimaMuda[1])}, força ${m.ultimaMuda[2]}: ${m.ultimaMuda[3]})` : ''}`;
+  $('jc-som').textContent = `Som ${som.ctx ? som.ctx.state : 'desligado'}${som.relatos ? '' : ' (motor sem resposta)'} · ${som.ctx ? som.ctx.sampleRate : 0} Hz · famílias ligadas: ${ligadas.join(', ') || 'nenhuma'} · vozes agora ${m.vozes}, pico ${m.picoVozes} · bloco mais lento ${m.blocoMax || 0} ms (o limite é ${som.ctx ? (128 / som.ctx.sampleRate * 1000).toFixed(1) : '-'} ms) · arquivos na memória: ${[...som.bancos.keys()].join(', ') || 'nenhum'}${m.mudas ? ` · notas mudas: ${m.mudas} (última: família ${FAMILIAS[m.ultimaMuda[0]] ? FAMILIAS[m.ultimaMuda[0]].curto : m.ultimaMuda[0]}, tecla ${nomeNota(m.ultimaMuda[1])}, força ${m.ultimaMuda[2]}: ${m.ultimaMuda[3]})` : ''}`;
   $('jc-latencia').value = E.latencia; $('jc-vozes').value = String(E.maxVozes); $('jc-pedal').value = E.pedalModo;
   const e = await bib.espaco();
   $('jc-guardar').textContent = e.permanente ? 'Garantido: o Android não apaga os sons sozinho.' : 'Ainda não garantido: se faltar espaço, o Android pode apagar os sons. Instalar como app costuma resolver.';
