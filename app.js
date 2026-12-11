@@ -3,7 +3,7 @@ import { Som } from './audio.js';
 import { Biblioteca } from './biblioteca.js';
 import { Launchkey, COR } from './launchkey.js';
 
-const VERSAO = 't1.0';
+const VERSAO = 't1.1';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------ constantes
@@ -611,6 +611,7 @@ function montar() {
   $('jc-vozes').onchange = (e) => { E.maxVozes = +e.target.value; som.post({ t: 'max', v: E.maxVozes }); salvar(); desenhar(); };
   $('jc-pedal').onchange = (e) => { setPedal(false); E.pedalModo = e.target.value; salvar(); };
   $('jc-permanente').onclick = async () => { await bib.pedirPermanente(); desenharConfig(); };
+  $('jc-testar').onclick = () => { noteOn(60, 100); setTimeout(() => noteOff(60), 600); setTimeout(desenharConfig, 900); };
   addEventListener('resize', escalar); escalar();
 }
 function escalar() {
@@ -810,6 +811,9 @@ addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); convite = e
 async function abrirConfig() { $('j-config').classList.add('aberta'); await desenharConfig(); }
 async function desenharConfig() {
   $('jc-teclado').textContent = lk ? lk.descricao() + (lk.sysex ? '' : ' · sem permissão para o visor do teclado') : 'Teclado não iniciado';
+  const ligadas = E.parts.map((p, i) => p.on ? FAMILIAS[i].curto + (p.som ? '' : ' (som de teste)') + (carregandoParte.has(i) ? ' (carregando)' : '') : null).filter(Boolean);
+  const m = som.medidor;
+  $('jc-som').textContent = `Som ${som.ctx ? som.ctx.state : 'desligado'}${som.relatos ? '' : ' (motor sem resposta)'} · ${som.ctx ? som.ctx.sampleRate : 0} Hz · famílias ligadas: ${ligadas.join(', ') || 'nenhuma'} · vozes agora ${m.vozes}, pico ${m.picoVozes} · arquivos na memória: ${[...som.bancos.keys()].join(', ') || 'nenhum'}`;
   $('jc-latencia').value = E.latencia; $('jc-vozes').value = String(E.maxVozes); $('jc-pedal').value = E.pedalModo;
   const e = await bib.espaco();
   $('jc-guardar').textContent = e.permanente ? 'Garantido: o Android não apaga os sons sozinho.' : 'Ainda não garantido: se faltar espaço, o Android pode apagar os sons. Instalar como app costuma resolver.';

@@ -13,9 +13,9 @@ export class Som {
 
   async iniciar(latencia) {
     const ctx = this.ctx = new AudioContext({ latencyHint: latencia === 'minima' ? 0 : 'interactive', sampleRate: 48000 });
-    await ctx.audioWorklet.addModule('motor.js?v=2');
+    await ctx.audioWorklet.addModule('motor.js?v=3');
     const motor = this.motor = new AudioWorkletNode(ctx, 'motor', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
-    motor.port.onmessage = (e) => { this.medidor = e.data; if (this.aoMedir) this.aoMedir(e.data); };
+    motor.port.onmessage = (e) => { this.medidor = e.data; this.relatos = (this.relatos || 0) + 1; if (this.aoMedir) this.aoMedir(e.data); };
 
     this.seco = ctx.createGain();
     this.molhado = ctx.createGain(); this.molhado.gain.value = 0;
