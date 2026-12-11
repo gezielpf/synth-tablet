@@ -13,14 +13,14 @@ export class Som {
 
   async iniciar(latencia) {
     const ctx = this.ctx = new AudioContext({ latencyHint: latencia === 'minima' ? 0 : 'interactive', sampleRate: 48000 });
-    await ctx.audioWorklet.addModule('motor.js?v=3');
+    await ctx.audioWorklet.addModule('motor.js?v=4');
     const motor = this.motor = new AudioWorkletNode(ctx, 'motor', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     motor.port.onmessage = (e) => { this.medidor = e.data; this.relatos = (this.relatos || 0) + 1; if (this.aoMedir) this.aoMedir(e.data); };
 
     this.seco = ctx.createGain();
     this.molhado = ctx.createGain(); this.molhado.gain.value = 0;
     this.reverb = ctx.createConvolver();
-    this.reverb.buffer = this.impulso(2.4);
+    this.reverb.buffer = this.impulso(1.8);
     this.graves = ctx.createBiquadFilter(); this.graves.type = 'lowshelf'; this.graves.frequency.value = 200;
     this.medios = ctx.createBiquadFilter(); this.medios.type = 'peaking'; this.medios.frequency.value = 1000; this.medios.Q.value = 0.8;
     this.agudos = ctx.createBiquadFilter(); this.agudos.type = 'highshelf'; this.agudos.frequency.value = 4000;
@@ -49,6 +49,14 @@ export class Som {
       }
     }
     return b;
+  }
+
+  // falhas de som contadas pelo proprio Chrome (quando o tablet nao entregou o som a tempo)
+  falhas() {
+    const st = this.ctx && this.ctx.playoutStats;
+    if (!st || typeof st.fallbackFramesEvents !== 'number') return null;
+    if (this.falhas0 === undefined) this.falhas0 = st.fallbackFramesEvents;
+    return st.fallbackFramesEvents - this.falhas0;
   }
 
   post(m, transf) { if (this.motor) this.motor.port.postMessage(m, transf || []); }

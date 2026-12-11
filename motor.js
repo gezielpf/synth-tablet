@@ -15,12 +15,14 @@ class Motor extends AudioWorkletProcessor {
     this.bancos = new Map();
     this.canais = [];
     for (let i = 0; i < CANAIS; i++) {
-      this.canais.push({ banco: 0, regs: null, vol: 1, bend: 1, filtro: 1, q: 0, atk: 1, rel: 1, teste: false });
+      // vol/filtro = alvo; volA/filtroA = valor em uso, que anda em rampa ate o alvo (mexer em fader nao estala)
+      this.canais.push({ banco: 0, regs: null, vol: 1, volA: 1, v0: 1, v1: 1, bend: 1, filtro: 1, filtroA: 1, q: 0, atk: 1, rel: 1, teste: false });
     }
     this.vozes = [];
     this.maxVozes = 256;
     this.ordem = 0;
-    this.blocos = 0; this.pico = 0; this.picoVozes = 0; this.roubos = 0;
+    this.blocos = 0; this.pico = 0; this.picoVozes = 0; this.roubos = 0; this.ms = 0;
+    this.relogio = (globalThis.performance && performance.now) ? () => performance.now() : () => Date.now();
     this.port.onmessage = (e) => this.msg(e.data);
   }
 
@@ -136,15 +138,23 @@ class Motor extends AudioWorkletProcessor {
   }
 
   process(_, saidas) {
+    const t0 = this.relogio();
     const L = saidas[0][0], R = saidas[0][1] || saidas[0][0], n = L.length;
     const nyq = sampleRate * 0.24;
+    for (let i = 0; i < CANAIS; i++) {          // volume: rampa dentro do bloco; filtro: aproxima aos poucos
+      const c = this.canais[i];
+      c.v0 = c.volA; c.v1 = c.vol; c.volA = c.vol;
+      c.filtroA += (c.filtro - c.filtroA) * 0.25;
+      if (Math.abs(c.filtro - c.filtroA) < 1e-4) c.filtroA = c.filtro;
+    }
     for (let i = this.vozes.length - 1; i >= 0; i--) {
       const v = this.vozes[i], c = this.canais[v.ch];
       const g0 = v.gAnt;
       const g1 = this.env(v, n);
-      const base = v.g * c.vol;
-      const dg = (g1 - g0) / n;
-      let g = g0, vivo = true;
+      // ganho total = envelope x volume do canal, ambos em rampa ao longo do bloco
+      const G0 = g0 * v.g * c.v0, G1 = g1 * v.g * c.v1;
+      const dg = (G1 - G0) / n;
+      let g = G0, vivo = true;
       if (v.osc) {
         const f = v.f * c.bend;
         let ph = v.ph, lp = v.lp;
@@ -152,7 +162,7 @@ class Motor extends AudioWorkletProcessor {
         for (let j = 0; j < n; j++) {
           ph += f; if (ph >= 1) ph -= 1;
           lp += corte * ((2 * ph - 1) - lp);
-          const s = lp * base * g; g += dg;
+          const s = lp * g; g += dg;
           L[j] += s * v.pl; R[j] += s * v.pr;
         }
         v.ph = ph; v.lp = lp;
@@ -161,7 +171,7 @@ class Motor extends AudioWorkletProcessor {
         const laco = r.laco === 1 || (r.laco === 3 && v.fase < 5);
         const li = r.li, lf = r.lf, tam = lf - li, ult = r.fim - 1, fadeIni = ult - FADE_FIM;
         // filtro passa-baixa (2 polos, Chamberlin) quando o som ou o knob Filtro pedem
-        let fc = v.fc * c.filtro;
+        let fc = v.fc * c.filtroA;
         const usaFiltro = fc < 11500;
         let F = 0, Q = 1, s1 = v.s1, s2 = v.s2;
         if (usaFiltro) {
@@ -169,7 +179,7 @@ class Motor extends AudioWorkletProcessor {
           F = 2 * Math.sin(Math.PI * fc / (sampleRate * 2));   // 2x sobreamostrado: estavel ate ~12 kHz
           Q = 1 / Math.max(0.5, v.fq * Math.pow(10, c.q / 20));
         }
-        const pl = v.pl * base, pr = v.pr * base;
+        const pl = v.pl, pr = v.pr;
         let pos = v.pos;
         for (let j = 0; j < n; j++) {
           if (laco) { if (pos >= lf) pos -= tam * Math.floor((pos - li) / tam); }
@@ -190,6 +200,8 @@ class Motor extends AudioWorkletProcessor {
         v.pos = pos;
         if (usaFiltro) {
           if (!(Math.abs(s1) < 1e6 && Math.abs(s2) < 1e6)) { s1 = 0; s2 = 0; }   // nunca explode
+          if (Math.abs(s1) < 1e-20) s1 = 0;                                       // sem numeros minusculos (lentos)
+          if (Math.abs(s2) < 1e-20) s2 = 0;
           v.s1 = s1; v.s2 = s2;
         }
       }
@@ -201,9 +213,11 @@ class Motor extends AudioWorkletProcessor {
     this.pico = pico;
     const ativas = this.vozes.length;
     if (ativas > this.picoVozes) this.picoVozes = ativas;
+    this.ms += this.relogio() - t0;
     if (++this.blocos >= 40) {
-      this.port.postMessage({ vozes: ativas, picoVozes: this.picoVozes, pico: this.pico, roubos: this.roubos });
-      this.blocos = 0; this.pico = 0; this.picoVozes = ativas; this.roubos = 0;
+      const carga = Math.round(this.ms / (40 * n / sampleRate * 1000) * 100);    // % do tempo disponivel
+      this.port.postMessage({ vozes: ativas, picoVozes: this.picoVozes, pico: this.pico, roubos: this.roubos, carga });
+      this.blocos = 0; this.pico = 0; this.picoVozes = ativas; this.roubos = 0; this.ms = 0;
     }
     return true;
   }

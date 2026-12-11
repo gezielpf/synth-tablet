@@ -3,7 +3,7 @@ import { Som } from './audio.js';
 import { Biblioteca } from './biblioteca.js';
 import { Launchkey, COR } from './launchkey.js';
 
-const VERSAO = 't1.2';
+const VERSAO = 't1.3';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------ constantes
@@ -660,7 +660,9 @@ function desenharAgora() {
     `<span>Teclado <b class="${lk && lk.conectado ? '' : 'falta'}">${lk && lk.conectado ? 'conectado' : 'desconectado'}</b></span>` +
     `<span>Vozes <b class="${m.picoVozes >= E.maxVozes ? 'falta' : ''}">${m.vozes}</b> (pico ${m.picoVozes} de ${E.maxVozes})</span>` +
     `<span>Atraso <b>${som.atrasoMs()} ms</b></span>` +
-    `<span>Sons na memória <b>${Math.round(som.mbUsados())} MB</b></span>`;
+    `<span>Carga <b class="${(m.carga || 0) > 70 ? 'falta' : ''}">${m.carga || 0}%</b></span>` +
+    (som.falhas() !== null ? `<span>Falhas <b class="${som.falhas() ? 'falta' : ''}">${som.falhas()}</b></span>` : '') +
+    `<span>Memória <b>${Math.round(som.mbUsados())} MB</b></span>`;
   // mixer
   $('g-nome').textContent = 'Grupo ' + (E.grupo + 1) + ' de 2';
   document.querySelectorAll('.faixa').forEach((d, j) => {
