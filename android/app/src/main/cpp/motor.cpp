@@ -1,0 +1,176 @@
+// Motor de som nativo do Synth Tablet: FluidSynth (o mesmo motor do notebook) tocando pelo
+// Oboe, o caminho de audio de baixo atraso do Android, numa linha de prioridade de tempo real.
+#include <jni.h>
+#include <oboe/Oboe.h>
+#include <fluidsynth.h>
+#include <android/log.h>
+#include <atomic>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "SynthMotor", __VA_ARGS__)
+
+static fluid_settings_t *st = nullptr;
+static fluid_synth_t *sy = nullptr;
+static std::shared_ptr<oboe::AudioStream> stream;
+static std::mutex mStream;
+static int taxa = 0;
+static std::atomic<int> bursts{2};          // tamanho do buffer em "rajadas" do aparelho
+static std::atomic<int> reaberturas{0};
+static std::atomic<long long> xrunsAntes{0};
+
+static bool abrir();
+
+class Retorno : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
+public:
+    oboe::DataCallbackResult onAudioReady(oboe::AudioStream *, void *data, int32_t n) override {
+        float *out = static_cast<float *>(data);
+        if (sy) fluid_synth_write_float(sy, n, out, 0, 2, out, 1, 2);
+        else std::memset(out, 0, sizeof(float) * n * 2);
+        return oboe::DataCallbackResult::Continue;
+    }
+    // fone ligado/desligado, interface conectada: o Android fecha a saida; abrimos de novo
+    void onErrorAfterClose(oboe::AudioStream *, oboe::Result r) override {
+        LOG("saida fechada (%s), abrindo de novo", oboe::convertToText(r));
+        std::thread([] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); abrir(); reaberturas++; }).detach();
+    }
+};
+static Retorno retorno;
+
+static bool abrir() {
+    std::lock_guard<std::mutex> g(mStream);
+    if (stream) {
+        auto x = stream->getXRunCount();
+        if (x) xrunsAntes += x.value();
+        stream->close();
+        stream.reset();
+    }
+    oboe::AudioStreamBuilder b;
+    b.setDirection(oboe::Direction::Output)
+        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+        ->setSharingMode(oboe::SharingMode::Exclusive)
+        ->setFormat(oboe::AudioFormat::Float)
+        ->setChannelCount(oboe::ChannelCount::Stereo)
+        ->setUsage(oboe::Usage::Game)
+        ->setDataCallback(&retorno)
+        ->setErrorCallback(&retorno);
+    if (taxa > 0) b.setSampleRate(taxa)->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium);
+    oboe::Result r = b.openStream(stream);
+    if (r != oboe::Result::OK) { LOG("nao abriu a saida: %s", oboe::convertToText(r)); stream.reset(); return false; }
+    if (taxa == 0) taxa = stream->getSampleRate();
+    stream->setBufferSizeInFrames(stream->getFramesPerBurst() * bursts.load());
+    stream->requestStart();
+    return true;
+}
+
+extern "C" {
+
+JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_iniciar(JNIEnv *env, jclass) {
+    if (!sy) {
+        if (!abrir()) return env->NewStringUTF("erro: a saida de som nao abriu");
+        st = new_fluid_settings();
+        fluid_settings_setnum(st, "synth.sample-rate", (double) taxa);
+        fluid_settings_setint(st, "synth.polyphony", 256);
+        fluid_settings_setint(st, "synth.midi-channels", 32);
+        fluid_settings_setnum(st, "synth.gain", 0.6);
+        fluid_settings_setint(st, "synth.reverb.active", 1);
+        fluid_settings_setint(st, "synth.chorus.active", 0);
+        fluid_settings_setint(st, "synth.dynamic-sample-loading", 0);
+        fluid_settings_setint(st, "synth.cpu-cores", 1);
+        sy = new_fluid_synth(st);
+    }
+    return env->NewStringUTF("ok");
+}
+
+JNIEXPORT jint JNICALL Java_br_gezielpf_synthtablet_Motor_carregar(JNIEnv *env, jclass, jstring caminho) {
+    if (!sy) return -1;
+    const char *c = env->GetStringUTFChars(caminho, nullptr);
+    int id = fluid_synth_sfload(sy, c, 0);
+    env->ReleaseStringUTFChars(caminho, c);
+    return id;
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_descarregar(JNIEnv *, jclass, jint id) {
+    if (sy && id >= 0) fluid_synth_sfunload(sy, id, 1);
+}
+
+// "banco|programa|nome" de cada timbre do arquivo
+JNIEXPORT jobjectArray JNICALL Java_br_gezielpf_synthtablet_Motor_timbres(JNIEnv *env, jclass, jint id) {
+    jclass cs = env->FindClass("java/lang/String");
+    fluid_sfont_t *sf = sy ? fluid_synth_get_sfont_by_id(sy, id) : nullptr;
+    if (!sf) return env->NewObjectArray(0, cs, nullptr);
+    std::string tudo; int n = 0;
+    fluid_sfont_iteration_start(sf);
+    fluid_preset_t *p;
+    while ((p = fluid_sfont_iteration_next(sf)) != nullptr) {
+        tudo += std::to_string(fluid_preset_get_banknum(p)) + "|" + std::to_string(fluid_preset_get_num(p)) + "|" +
+                (fluid_preset_get_name(p) ? fluid_preset_get_name(p) : "") + "\n";
+        n++;
+    }
+    jobjectArray out = env->NewObjectArray(n, cs, nullptr);
+    size_t ini = 0; int k = 0;
+    while (k < n) {
+        size_t fim = tudo.find('\n', ini);
+        std::string linha = tudo.substr(ini, fim - ini);
+        // nomes de SF2 podem ter bytes que nao sao UTF-8 valido: troca por '?'
+        for (auto &ch : linha) if ((unsigned char) ch >= 0x80) ch = '?';
+        jstring js = env->NewStringUTF(linha.c_str());
+        env->SetObjectArrayElement(out, k++, js);
+        env->DeleteLocalRef(js);
+        ini = fim + 1;
+    }
+    return out;
+}
+
+JNIEXPORT jint JNICALL Java_br_gezielpf_synthtablet_Motor_programa(JNIEnv *, jclass, jint ch, jint id, jint banco, jint prog) {
+    return sy ? fluid_synth_program_select(sy, ch, id, banco, prog) : -1;
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_nota(JNIEnv *, jclass, jint ch, jint k, jint v) {
+    if (!sy) return;
+    if (v > 0) fluid_synth_noteon(sy, ch, k, v); else fluid_synth_noteoff(sy, ch, k);
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_cc(JNIEnv *, jclass, jint ch, jint n, jint v) {
+    if (sy) fluid_synth_cc(sy, ch, n, v);
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_pitch(JNIEnv *, jclass, jint ch, jint v) {
+    if (sy) fluid_synth_pitch_bend(sy, ch, v);
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_ganho(JNIEnv *, jclass, jfloat g) {
+    if (sy) fluid_synth_set_gain(sy, g);
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_silencio(JNIEnv *, jclass) {
+    if (sy) for (int c = 0; c < 32; c++) fluid_synth_all_sounds_off(sy, c);
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_buffer(JNIEnv *, jclass, jint b) {
+    bursts = b < 1 ? 1 : (b > 16 ? 16 : b);
+    std::lock_guard<std::mutex> g(mStream);
+    if (stream) stream->setBufferSizeInFrames(stream->getFramesPerBurst() * bursts.load());
+}
+
+JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_info(JNIEnv *env, jclass) {
+    std::lock_guard<std::mutex> g(mStream);
+    char s[400];
+    if (!stream) return env->NewStringUTF("saida de som fechada");
+    auto x = stream->getXRunCount();
+    auto lat = stream->calculateLatencyMillis();
+    int burst = stream->getFramesPerBurst(), buf = stream->getBufferSizeInFrames();
+    snprintf(s, sizeof s, "%d Hz|%d|%d|%.1f|%s|%s|%s|%lld|%d|%d",
+             stream->getSampleRate(), burst, buf, lat ? lat.value() : -1.0,
+             stream->getAudioApi() == oboe::AudioApi::AAudio ? "AAudio" : "OpenSL ES",
+             stream->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? "baixo atraso" : "comum",
+             stream->getSharingMode() == oboe::SharingMode::Exclusive ? "exclusivo" : "compartilhado",
+             (long long) (x ? x.value() : 0) + xrunsAntes.load(), reaberturas.load(),
+             sy ? fluid_synth_get_active_voice_count(sy) : 0);
+    return env->NewStringUTF(s);
+}
+
+}
