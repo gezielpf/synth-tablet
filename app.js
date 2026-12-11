@@ -3,7 +3,7 @@ import { Som } from './audio.js';
 import { Biblioteca } from './biblioteca.js';
 import { Launchkey, COR } from './launchkey.js';
 
-const VERSAO = 't1.7';
+const VERSAO = 't1.8';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------ constantes
@@ -546,8 +546,35 @@ function avisoSom() {
 }
 
 // ------------------------------------------------------------ tela
-let pedidoDesenho = 0;
+let pedidoDesenho = 0, alturaFader = 0;
 function desenhar() { if (!pedidoDesenho) pedidoDesenho = requestAnimationFrame(() => { pedidoDesenho = 0; desenharAgora(); }); }
+// linha de estado do visor: muda a cada medicao do motor, entao so troca o texto que mudou.
+// (Redesenhar o painel inteiro a cada medicao fazia o tablet atrasar o som uns 50-90 ms depois:
+// os blocos lentos dos diagnosticos caiam sempre nessa mesma fase.)
+let estadoAnt = '';
+function atualizarEstado() {
+  const m = som.medidor, f = som.falhas();
+  const partes = [
+    ['Teclado', lk && lk.conectado ? 'conectado' : 'desconectado', !(lk && lk.conectado)],
+    ['Vozes', m.vozes + ' (pico ' + m.picoVozes + ' de ' + E.maxVozes + ')', m.picoVozes >= E.maxVozes],
+    ['Atraso', som.atrasoMs() + ' ms', false],
+    ['Carga', (m.carga || 0) + '%', (m.carga || 0) > 70],
+    f !== null ? ['Falhas', String(f), f > 0] : null,
+    ['Memória', Math.round(som.mbUsados()) + ' MB', false],
+    m.mudas ? ['Notas mudas', String(m.mudas), true] : null,
+  ].filter(Boolean);
+  const chave = partes.map((x) => x.join('|')).join('/');
+  if (chave === estadoAnt) return;
+  const el = $('v-estado');
+  if (el.childElementCount !== partes.length + 1 || estadoAnt.split('/').map((x) => x.split('|')[0]).join() !== partes.map((x) => x[0]).join()) {
+    el.textContent = '';
+    for (const [nome] of partes) { const sp = document.createElement('span'); sp.append(nome + ' ', document.createElement('b')); el.appendChild(sp); }
+    const dica = document.createElement('span'); dica.textContent = 'toque aqui se estalar'; el.appendChild(dica);
+  }
+  partes.forEach(([, val, ruim], k) => { const b = el.children[k].querySelector('b'); if (b.textContent !== val) b.textContent = val; b.classList.toggle('falta', !!ruim); });
+  estadoAnt = chave;
+}
+
 function desenharAcorde() { $('v-acorde').textContent = nomeDoAcorde([...apertadas]); }
 
 function montar() {
@@ -616,6 +643,7 @@ function montar() {
   addEventListener('resize', escalar); escalar();
 }
 function escalar() {
+  alturaFader = 0;
   const s = Math.min(innerWidth / 1280, innerHeight / 800);
   $('palco').style.transform = `translate(-50%,-50%) scale(${s})`;
 }
@@ -656,23 +684,14 @@ function desenharAgora() {
     l2 = carregandoParte.has(E.sel) ? 'Carregando…' : (p.som ? nomeSom(p.som) : 'Som de teste (adicione sons)');
   }
   $('v-familia').textContent = l1; $('v-som').textContent = l2;
-  const m = som.medidor;
-  $('v-estado').innerHTML =
-    `<span>Teclado <b class="${lk && lk.conectado ? '' : 'falta'}">${lk && lk.conectado ? 'conectado' : 'desconectado'}</b></span>` +
-    `<span>Vozes <b class="${m.picoVozes >= E.maxVozes ? 'falta' : ''}">${m.vozes}</b> (pico ${m.picoVozes} de ${E.maxVozes})</span>` +
-    `<span>Atraso <b>${som.atrasoMs()} ms</b></span>` +
-    `<span>Carga <b class="${(m.carga || 0) > 70 ? 'falta' : ''}">${m.carga || 0}%</b></span>` +
-    (som.falhas() !== null ? `<span>Falhas <b class="${som.falhas() ? 'falta' : ''}">${som.falhas()}</b></span>` : '') +
-    `<span>Memória <b>${Math.round(som.mbUsados())} MB</b></span>` +
-    (m.mudas ? `<span>Notas mudas <b class="falta">${m.mudas}</b></span>` : '') +
-    `<span>toque aqui ao ouvir um estalo</span>`;
+  atualizarEstado();
   // mixer
   $('g-nome').textContent = 'Grupo ' + (E.grupo + 1) + ' de 2';
   document.querySelectorAll('.faixa').forEach((d, j) => {
     const geral = j === 8, i = E.grupo * FAIXAS + j;
     const v = geral ? E.geral : E.parts[i].vol;
     const fader = d.querySelector('.fader'), cur = fader.querySelector('.cursor');
-    const h = fader.offsetHeight || 300;
+    const h = alturaFader || (alturaFader = fader.offsetHeight || 300);
     cur.style.top = (14 + (1 - v / 127) * (h - 28)) + 'px';
     fader.querySelector('.num').textContent = v;
     const b = d.querySelector('.fam');
@@ -889,7 +908,7 @@ async function comecar() {
   carregarEstado();
   try { await som.iniciar(E.latencia); }
   catch (e) { $('ab-texto').innerHTML = '<span class="erro">Não consegui ligar o som: ' + (e.message || e) + '</span>'; $('comecar').disabled = false; return; }
-  som.aoMedir = () => desenhar();
+  som.aoMedir = () => atualizarEstado();
   try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {}
   lk = new Launchkey({ tecla: (a, b, c) => { registrar('T', a, b, c); teclaMidi(a, b, c); }, daw: (a, b, c) => { registrar('D', a, b, c); dawMidi(a, b, c); }, mudou: (setup) => { if (setup) { enviarKnobs(); avisoSom(); } pintar(); desenhar(); } });
   $('ab-texto').textContent = 'Procurando o teclado…';
