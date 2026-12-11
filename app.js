@@ -3,7 +3,7 @@ import { Som } from './audio.js';
 import { Biblioteca } from './biblioteca.js';
 import { Launchkey, COR } from './launchkey.js';
 
-const VERSAO = 't1.8';
+const VERSAO = 't1.9';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------ constantes
@@ -85,13 +85,14 @@ function carregarEstado() {
   E.fundo.on = false; E.metro.on = false;
 }
 let tSalvar = 0;
-function salvar() {
+function salvarJa() {
   clearTimeout(tSalvar);
-  tSalvar = setTimeout(() => {
-    const s = { ...E, fundo: { tom: E.fundo.tom, som: E.fundo.som }, metro: undefined };
-    try { localStorage.setItem(CHAVE, JSON.stringify(s)); } catch (e) {}
-  }, 400);
+  const s = { ...E, fundo: { tom: E.fundo.tom, som: E.fundo.som }, metro: undefined };
+  try { localStorage.setItem(CHAVE, JSON.stringify(s)); } catch (e) {}
 }
+function salvar() { clearTimeout(tSalvar); tSalvar = setTimeout(salvarJa, 400); }
+addEventListener('pagehide', salvarJa);
+document.addEventListener('visibilitychange', () => { if (document.hidden) salvarJa(); });
 
 // ------------------------------------------------------------ som e sons
 const som = new Som();
@@ -635,7 +636,7 @@ function montar() {
   document.querySelectorAll('.janela').forEach((j) => j.addEventListener('pointerdown', (e) => { if (e.target === j) j.classList.remove('aberta'); }));
   $('js-add').onchange = adicionarArquivos;
   $('jc-reconectar').onclick = async () => { try { await lk.conectar(); } catch (e) {} desenharConfig(); };
-  $('jc-latencia').onchange = (e) => { E.latencia = e.target.value; salvar(); aviso('Atraso do som', 'vale ao abrir de novo'); };
+  $('jc-latencia').onchange = (e) => { E.latencia = e.target.value; salvarJa(); aviso('Atraso do som', 'vale ao abrir de novo'); };
   $('jc-vozes').onchange = (e) => { E.maxVozes = +e.target.value; som.post({ t: 'max', v: E.maxVozes }); salvar(); desenhar(); };
   $('jc-pedal').onchange = (e) => { setPedal(false); E.pedalModo = e.target.value; salvar(); };
   $('jc-permanente').onclick = async () => { await bib.pedirPermanente(); desenharConfig(); };
@@ -842,7 +843,8 @@ async function desenharConfig() {
   const e = await bib.espaco();
   $('jc-guardar').textContent = e.permanente ? 'Garantido: o Android não apaga os sons sozinho.' : 'Ainda não garantido: se faltar espaço, o Android pode apagar os sons. Instalar como app costuma resolver.';
   $('jc-permanente').hidden = e.permanente;
-  $('jc-versao').textContent = 'Synth Tablet ' + VERSAO + ' · atraso medido ' + som.atrasoMs() + ' ms';
+  const cx = som.ctx;
+  $('jc-versao').textContent = 'Synth Tablet ' + VERSAO + (cx ? ` · ${cx.sampleRate} Hz · atraso ${Math.round((cx.baseLatency || 0) * 1000)} + ${Math.round((cx.outputLatency || 0) * 1000)} ms (modo ${E.latencia})` : '');
   $('jc-instalar').onclick = async () => { if (convite) { convite.prompt(); convite = null; $('jc-instalar').hidden = true; } };
 }
 

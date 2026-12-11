@@ -1,5 +1,5 @@
 // Guarda o app no tablet para abrir sem internet. Com internet, pega sempre a versao nova.
-const CACHE = 'synth-tablet-v10';
+const CACHE = 'synth-tablet-v11';
 const ARQUIVOS = ['./', 'index.html', 'app.js', 'audio.js', 'biblioteca.js', 'launchkey.js', 'sf2.js', 'motor.js',
   'manifest.webmanifest', 'icone-192.png', 'icone-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARQUIVOS)).then(() => self.skipWaiting())); });
