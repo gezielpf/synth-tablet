@@ -49,6 +49,8 @@ class MainActivity : Activity(), Teclado.Ouvinte {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         telaCheia()
+        // em celulares Samsung a saida exclusiva pode abrir e ficar muda: comeca no compartilhado
+        Motor.preferirCompartilhado(Build.MANUFACTURER.equals("samsung", ignoreCase = true))
         inicio = Motor.iniciar()
         bib = Biblioteca(this)
         teclado = Teclado(this, ui, this)
@@ -193,6 +195,8 @@ class MainActivity : Activity(), Teclado.Ouvinte {
         @JavascriptInterface fun automatico(on: Boolean) = Motor.automatico(on)
         @JavascriptInterface fun buffer(n: Int) = Motor.buffer(n)
         @JavascriptInterface fun zerar() = Motor.zerar()
+        @JavascriptInterface fun saida(m: Int) = Motor.saida(m)
+        @JavascriptInterface fun bip() = Motor.bip()
         // mensagens para o teclado (luzes e visor): "90 60 03;f0 ... f7"
         @JavascriptInterface fun midi(hex: String) {
             for (m in hex.split(";")) {

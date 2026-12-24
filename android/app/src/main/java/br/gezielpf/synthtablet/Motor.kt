@@ -5,6 +5,9 @@ object Motor {
     init { System.loadLibrary("synthmotor") }
 
     @JvmStatic external fun iniciar(): String
+    @JvmStatic external fun preferirCompartilhado(on: Boolean)
+    @JvmStatic external fun saida(modo: Int)
+    @JvmStatic external fun bip()
     @JvmStatic external fun carregarSf(nome: String): Int
     @JvmStatic external fun descarregarSf(id: Int)
     @JvmStatic external fun programa(ch: Int, sf: Int, banco: Int, prog: Int): Int

@@ -265,6 +265,15 @@ static void escritor() {
 }
 
 // ------------------------------------------------------------ saida (Oboe)
+// Caminhos de saida: 0 exclusivo (menor atraso), 1 compartilhado, 2 compativel (OpenSL ES).
+// modoSaida: -1 automatico (comeca no melhor e desce se o celular nao consumir o som).
+static std::atomic<int> modoSaida{-1};
+static std::atomic<int> caminho{0}, caminhoInicial{0};
+static std::atomic<long long> chamadasTotal{0};
+static std::atomic<bool> abrindo{false};
+// bip de teste: um tom curto gerado aqui, sem passar pelos sons
+static std::atomic<int> bipFalta{0};
+static float bipFase = 0;
 static bool abrir();
 
 class Retorno : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
@@ -299,6 +308,17 @@ public:
         limitar(out, n);
         gravar(out, n);
         metronomo(out, n);
+        int bf = bipFalta.load();
+        if (bf > 0) {
+            for (int s2 = 0; s2 < n && bf > 0; s2++, bf--) {
+                float v = std::sin(bipFase) * 0.35f * std::fmin(1.f, bf / 2000.f);
+                bipFase += 2.f * (float) M_PI * 880.f / (taxa > 0 ? taxa : 48000);
+                if (bipFase > 6.2832f) bipFase -= 6.2832f;
+                out[2 * s2] += v; out[2 * s2 + 1] += v;
+            }
+            bipFalta = bf;
+        }
+        chamadasTotal++;
         long long dt = agoraNs() - t0;
         nsSoma += dt;
         nsJanela += (long long) n * 1000000000LL / (s->getSampleRate() > 0 ? s->getSampleRate() : 48000);
@@ -324,10 +344,12 @@ static bool abrir() {
         stream->close();
         stream.reset();
     }
+    int cam = modoSaida.load() >= 0 ? modoSaida.load() : caminho.load();
     oboe::AudioStreamBuilder b;
     b.setDirection(oboe::Direction::Output)
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(oboe::SharingMode::Exclusive)
+        ->setSharingMode(cam == 0 ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared)
+        ->setAudioApi(cam == 2 ? oboe::AudioApi::OpenSLES : oboe::AudioApi::Unspecified)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Stereo)
         ->setUsage(oboe::Usage::Game)
@@ -335,6 +357,13 @@ static bool abrir() {
         ->setErrorCallback(&retorno);
     if (taxa > 0) b.setSampleRate(taxa)->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium);
     oboe::Result r = b.openStream(stream);
+    if (r != oboe::Result::OK && cam < 2) {      // nao abriu: tenta o caminho mais compativel
+        LOG("nao abriu a saida (caminho %d): %s", cam, oboe::convertToText(r));
+        stream.reset();
+        b.setSharingMode(oboe::SharingMode::Shared)->setAudioApi(oboe::AudioApi::OpenSLES);
+        r = b.openStream(stream);
+        if (r == oboe::Result::OK && modoSaida.load() < 0) caminho = 2;
+    }
     if (r != oboe::Result::OK) { LOG("nao abriu a saida: %s", oboe::convertToText(r)); stream.reset(); return false; }
     if (taxa == 0) {
         taxa = stream->getSampleRate();
@@ -444,11 +473,50 @@ static void setPedal(bool on) {
 
 extern "C" {
 
+// vigia: se o celular nao pedir som por 1,2 s, desce para um caminho mais compativel
+static void vigiar() {
+    long long ant = -1; int parado = 0;
+    while (true) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        long long c = chamadasTotal.load();
+        if (c == ant && !abrindo.load()) parado++; else parado = 0;
+        ant = c;
+        if (parado >= 4 && modoSaida.load() < 0 && caminho.load() < 2) {
+            caminho++;
+            LOG("sem chamadas de som: trocando para o caminho %d", caminho.load());
+            abrindo = true; abrir(); reaberturas++; abrindo = false;
+            parado = 0;
+        }
+    }
+}
+
+// fabricantes com saida exclusiva que abre mas fica muda comecam no compartilhado
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_preferirCompartilhado(JNIEnv *, jclass, jboolean on) {
+    if (!sy) { caminho = on ? 1 : 0; caminhoInicial = caminho.load(); }
+}
+
+// escolha da tela: -1 automatico, 0 exclusivo, 1 compartilhado, 2 compativel
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_saida(JNIEnv *, jclass, jint m) {
+    if (m == modoSaida.load()) return;
+    modoSaida = m;
+    if (m < 0) caminho = caminhoInicial.load();
+    if (!sy) return;
+    std::thread([] { abrindo = true; abrir(); reaberturas++; abrindo = false; }).detach();
+}
+
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_bip(JNIEnv *, jclass) {
+    bipFalta = (taxa > 0 ? taxa : 48000) * 4 / 10;
+}
+
 JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_iniciar(JNIEnv *env, jclass) {
     if (!sy) {
         acharNucleos();
         for (int i = 0; i < NP; i++) { volPend[i] = -1; maoDe[i] = i == 6 ? 1 : 0; }
-        if (!abrir()) return env->NewStringUTF("erro: a saida de som nao abriu");
+        abrindo = true;
+        bool ok = abrir();
+        abrindo = false;
+        if (!ok) return env->NewStringUTF("erro: a saida de som nao abriu");
+        std::thread(vigiar).detach();
         st = new_fluid_settings();
         fluid_settings_setnum(st, "synth.sample-rate", (double) taxa);
         fluid_settings_setint(st, "synth.polyphony", 256);
@@ -683,7 +751,7 @@ JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_info(JNIEnv *env, j
     snprintf(s, sizeof s,
              "{\"taxa\":%d,\"rajada\":%d,\"buffer\":%d,\"bufferMs\":%.1f,\"atraso\":%.1f,\"api\":\"%s\",\"baixo\":%s,\"exclusivo\":%s,"
              "\"falhas\":%lld,\"falhasDesde\":%lld,\"reaberturas\":%d,\"vozes\":%d,\"picoVozes\":%d,\"carga\":%.0f,\"pior\":%.0f,"
-             "\"picoPior\":%.0f,\"picoMs\":%.2f,\"vozesNoPico\":%d,\"auto\":%s,\"nucleo\":%d,\"ghz\":%.2f,\"rapidos\":\"%s\",\"gravando\":%s}",
+             "\"picoPior\":%.0f,\"picoMs\":%.2f,\"vozesNoPico\":%d,\"auto\":%s,\"nucleo\":%d,\"ghz\":%.2f,\"rapidos\":\"%s\",\"gravando\":%s,\"caminho\":%d,\"modoSaida\":%d,\"chamadas\":%lld,\"dispositivo\":%d}",
              sr, burst, buf, sr > 0 ? buf * 1000.0 / sr : 0, lat ? lat.value() : -1.0,
              stream->getAudioApi() == oboe::AudioApi::AAudio ? "AAudio" : "OpenSL ES",
              stream->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? "true" : "false",
@@ -691,7 +759,8 @@ JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_info(JNIEnv *env, j
              falhas, falhas - falhasBase.load(), reaberturas.load(), v, vozesMax.load(),
              jan > 0 ? 100.0 * soma / jan : 0, 100.0 * mx / rajadaNs, 100.0 * picoNs.load() / rajadaNs, picoNs.load() / 1e6,
              vozesNoPico.load(), automatico ? "true" : "false", ca, ca >= 0 ? freqAgora(ca) / 1e6 : 0, descRapidos.c_str(),
-             gravando.load() ? "true" : "false");
+             gravando.load() ? "true" : "false", modoSaida.load() >= 0 ? modoSaida.load() : caminho.load(), modoSaida.load(),
+             chamadasTotal.load(), stream->getDeviceId());
     return env->NewStringUTF(s);
 }
 

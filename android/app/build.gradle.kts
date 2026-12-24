@@ -20,8 +20,8 @@ android {
         applicationId = "br.gezielpf.synthtablet"
         minSdk = 24
         targetSdk = 35
-        versionCode = 8
-        versionName = "a0.8"
+        versionCode = 9
+        versionName = "a0.9"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         externalNativeBuild {
             cmake {

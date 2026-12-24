@@ -71,7 +71,7 @@ const E = {
   memorias: [null, null, null, null, null, null, null, null], memAtual: -1,
   fundo: { on: false, tom: 0, som: null }, bateria: { som: null },
   metro: { on: false }, aba: 'sons',
-  nativo: { buffer: 'auto', reverb: 2, calculo: 4, nucleos: true },
+  nativo: { buffer: 'auto', reverb: 2, calculo: 4, nucleos: true, saida: -1 },
 };
 function carregarEstado() {
   try {
@@ -824,6 +824,8 @@ function montar() {
     $('jc-calculo').onchange = (e) => { E.nativo.calculo = +e.target.value; aplicarNativo(); salvar(); };
     $('jc-nucleos').onchange = (e) => { E.nativo.nucleos = e.target.value === '1'; aplicarNativo(); salvar(); };
     $('jc-zerar').onclick = () => { window.Nativo.zerar(); setTimeout(desenharConfig, 300); };
+    $('jc-saida').onchange = (e) => { E.nativo.saida = +e.target.value; aplicarNativo(); salvar(); aviso('Saída de som', e.target.selectedOptions[0].textContent); setTimeout(desenharConfig, 1200); };
+    $('jc-bip').onclick = () => { window.Nativo.bip(); setTimeout(desenharConfig, 600); };
   }
   $('jc-reconectar').onclick = async () => { try { await lk.conectar(); } catch (e) {} desenharConfig(); };
   $('jc-latencia').onchange = (e) => { E.latencia = e.target.value; salvarJa(); aviso('Atraso do som', 'vale ao abrir de novo'); };
@@ -1093,6 +1095,7 @@ function aplicarNativo() {
   N.modoReverb(n.reverb === 1 ? 1 : 2);
   N.qualidade(n.calculo === 1 ? 1 : 4);
   N.nucleos(n.nucleos !== false);
+  N.saida(typeof n.saida === 'number' ? n.saida : -1);
 }
 function mostrarMedidas() {
   const i = som.info || {};
@@ -1111,10 +1114,12 @@ async function desenharConfig() {
   $('jc-latencia').value = E.latencia; $('jc-vozes').value = String(E.maxVozes); $('jc-pedal').value = E.pedalModo;
   if (NATIVO) {
     const i = som.info || {}, m = som.memoria || {};
-    $('jc-som').textContent = `${i.taxa || 0} Hz · ${i.api || ''}${i.exclusivo ? ', exclusivo' : ''} · buffer ${i.buffer || 0} (${i.bufferMs || 0} ms${i.auto ? ', automático' : ''}) · atraso ${i.atraso || 0} ms · vozes agora ${i.vozes || 0} · arquivos na memória: ${[...som.bancos.keys()].join(', ') || 'nenhum'}`;
+    const CAM = ['exclusiva', 'compartilhada', 'compatível (OpenSL ES)'];
+    $('jc-som').textContent = `Saída ${CAM[i.caminho] || '?'}${i.modoSaida < 0 ? ' (automático)' : ''} · ${i.chamadas || 0} pedidos de som do celular · ${i.taxa || 0} Hz · ${i.api || ''}${i.exclusivo ? ', exclusivo' : ''} · buffer ${i.buffer || 0} (${i.bufferMs || 0} ms${i.auto ? ', automático' : ''}) · atraso ${i.atraso || 0} ms · vozes agora ${i.vozes || 0} · arquivos na memória: ${[...som.bancos.keys()].join(', ') || 'nenhum'}`;
     $('jc-medidas').textContent = `Falhas desde o último Zerar: ${i.falhasDesde || 0} · carga média ${Math.round(i.carga || 0)}% · pior chamada ${Math.round(i.picoPior || 0)}% do tempo (${i.picoMs || 0} ms, com ${i.vozesNoPico || 0} vozes) · máximo de vozes ${i.picoVozes || 0} · núcleo ${i.nucleo} a ${i.ghz} GHz (rápidos: ${i.rapidos || '?'}) · ${m.aparelho || ''} · memória ${m.total || '?'} MB`;
     $('jc-buffer').value = String(E.nativo.buffer); $('jc-reverb').value = String(E.nativo.reverb);
     $('jc-calculo').value = String(E.nativo.calculo); $('jc-nucleos').value = E.nativo.nucleos === false ? '0' : '1';
+    $('jc-saida').value = String(typeof E.nativo.saida === 'number' ? E.nativo.saida : -1);
     $('jc-versao').textContent = 'Synth Tablet ' + VERSAO;
     return;
   }
