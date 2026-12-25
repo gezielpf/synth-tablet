@@ -41,17 +41,27 @@ class Teclado(private val ctx: Context, private val ui: Handler, private val ouv
     private val papel = HashMap<Int, String>()                       // porta -> "daw" | "teclas"
     private val contagem = HashMap<Int, Int>()
     @Volatile var aba = "sons"                                      // aba dos pads no painel
-    private val apertadas = BooleanArray(128)
+    private val apertadas = Array(2) { BooleanArray(128) }
     private var avisoTeclas = false
+    private var principalId = -1                                   // aparelho aberto como teclado 1
+    private var principalLaunchkey = false
+
+    /** Qualquer outro controlador conectado vira o teclado 2 (so notas, pedal e rodas). */
+    private class Extra(val id: Int, val nome: String, val dev: MidiDevice, val portas: MutableList<MidiOutputPort> = mutableListOf())
+    private val extras = mutableListOf<Extra>()
+    private val pedindo = HashSet<Int>()                            // aparelhos sendo abertos agora
 
     val conectado get() = saidas.isNotEmpty()
+    val quantos get() = (if (conectado) 1 else 0) + extras.size
+    val nomeExtra get() = extras.joinToString(", ") { it.nome }
 
     fun descricao(): String {
         if (mm == null) return "Este tablet não tem suporte a MIDI"
         if (!conectado) return "Nenhum teclado encontrado. Conecte o Launchkey pelo adaptador USB-C."
         val ps = papel.entries.sortedBy { it.key }.joinToString(" · ") { "porta ${it.key + 1}: ${it.value} (${contagem[it.key] ?: 0} mensagens)" }
         val daw = dawSai?.let { "saída DAW: ${entradas.indexOf(it) + 1} de ${entradas.size}" } ?: "sem saída DAW"
-        return "$nome · $ps · $daw" + (if (respostaDaw) " · modo DAW ativo" else "")
+        return "Teclado 1: $nome · $ps · $daw" + (if (respostaDaw) " · modo DAW ativo" else "") +
+            (if (extras.isNotEmpty()) " · Teclado 2: $nomeExtra" else "")
     }
 
     fun ligar() {
@@ -61,7 +71,9 @@ class Teclado(private val ctx: Context, private val ui: Handler, private val ouv
         @Suppress("DEPRECATION") m.registerDeviceCallback(object : MidiManager.DeviceCallback() {
             override fun onDeviceAdded(info: MidiDeviceInfo) { abrir(info) }
             override fun onDeviceRemoved(info: MidiDeviceInfo) {
-                if (dispositivos.any { it.info.id == info.id }) { fecharTudo(); Motor.silencio(); ouvinte.mudou(false) }
+                if (info.id == principalId) { Motor.silencio(); procurarDeNovo(); return }
+                val e = extras.firstOrNull { it.id == info.id } ?: return
+                fecharExtra(e); Motor.silencio(); ouvinte.mudou(false)
             }
         }, ui)
     }
@@ -69,8 +81,14 @@ class Teclado(private val ctx: Context, private val ui: Handler, private val ouv
     fun procurarDeNovo() {
         fecharTudo()
         val m = mm ?: return ligar()
-        @Suppress("DEPRECATION") m.devices.forEach { abrir(it) }
+        @Suppress("DEPRECATION") m.devices.sortedByDescending { ehLaunchkey(it) }.forEach { abrir(it) }
         ouvinte.mudou(false)
+    }
+
+    private fun fecharExtra(e: Extra) {
+        e.portas.forEach { runCatching { it.close() } }
+        runCatching { e.dev.close() }
+        extras.remove(e)
     }
 
     private fun fecharTudo() {
@@ -78,6 +96,8 @@ class Teclado(private val ctx: Context, private val ui: Handler, private val ouv
         entradas.forEach { runCatching { it.close() } }; entradas.clear()
         dispositivos.forEach { runCatching { it.close() } }; dispositivos.clear()
         dawSai = null; respostaDaw = false; papel.clear(); contagem.clear(); nome = ""
+        extras.toList().forEach { fecharExtra(it) }
+        principalId = -1; principalLaunchkey = false; pedindo.clear()
     }
 
     private fun ehLaunchkey(info: MidiDeviceInfo): Boolean {
@@ -89,13 +109,17 @@ class Teclado(private val ctx: Context, private val ui: Handler, private val ouv
 
     private fun abrir(info: MidiDeviceInfo) {
         val m = mm ?: return
-        if (info.outputPortCount == 0) return
-        if (dispositivos.isNotEmpty()) {                            // ja tem um aberto: so troca por um Launchkey
-            if (dispositivos.any { ehLaunchkey(it.info) } || !ehLaunchkey(info)) return
-            fecharTudo()
+        if (info.outputPortCount == 0 || info.type == MidiDeviceInfo.TYPE_VIRTUAL) return
+        if (info.id == principalId || extras.any { it.id == info.id } || info.id in pedindo) return
+        if (principalId >= 0) {
+            // um Launchkey chegou depois de outro controlador: ele vira o teclado 1
+            if (ehLaunchkey(info) && !principalLaunchkey) { procurarDeNovo(); return }
+            abrirExtra(info); return
         }
+        principalId = info.id
+        principalLaunchkey = ehLaunchkey(info)
         m.openDevice(info, { dev ->
-            if (dev == null) return@openDevice
+            if (dev == null) { principalId = -1; return@openDevice }
             dispositivos.add(dev)
             val p = info.properties
             nome = p.getString(MidiDeviceInfo.PROPERTY_NAME) ?: p.getString(MidiDeviceInfo.PROPERTY_PRODUCT) ?: "teclado"
@@ -105,6 +129,7 @@ class Teclado(private val ctx: Context, private val ui: Handler, private val ouv
             }
             for (i in 0 until info.inputPortCount) dev.openInputPort(i)?.let { entradas.add(it) }
             dawSai = if (entradas.size > 1) entradas[1] else entradas.firstOrNull()
+            if (!principalLaunchkey) { ouvinte.mudou(false); return@openDevice }   // controlador comum: so as teclas
             ligarDaw()
             ui.postDelayed({                                       // sem resposta: tenta a outra porta
                 if (!respostaDaw && entradas.size > 1) {
@@ -114,6 +139,41 @@ class Teclado(private val ctx: Context, private val ui: Handler, private val ouv
             }, 1500)
             ouvinte.mudou(false)
         }, ui)
+    }
+
+    private fun abrirExtra(info: MidiDeviceInfo) {
+        val m = mm ?: return
+        pedindo.add(info.id)
+        m.openDevice(info, { dev ->
+            pedindo.remove(info.id)
+            if (dev == null) return@openDevice
+            val p = info.properties
+            val e = Extra(info.id, p.getString(MidiDeviceInfo.PROPERTY_NAME) ?: p.getString(MidiDeviceInfo.PROPERTY_PRODUCT) ?: "teclado 2", dev)
+            for (i in 0 until info.outputPortCount) dev.openOutputPort(i)?.let { porta -> porta.connect(Receptor(i, 1)); e.portas.add(porta) }
+            extras.add(e)
+            ouvinte.mudou(false)
+        }, ui)
+    }
+
+    /** Teclado 2: notas, pedal e rodas vao direto para o motor, para as familias marcadas para ele. */
+    private fun mensagemExtra(st: Int, d1: Int, d2: Int, kb: Int = 1) {
+        val tipo = st and 0xF0
+        if (tipo != 0x90 && tipo != 0x80 && tipo != 0xB0 && tipo != 0xE0) return
+        val r = Motor.teclas(st, d1, d2, kb)
+        if (r >= 1000) { val k = r - 1000; ui.post { ouvinte.ponto(k) }; return }
+        if (tipo == 0x90 || tipo == 0x80) avisarTeclas(kb, d1, tipo == 0x90 && d2 > 0)
+    }
+
+    private fun avisarTeclas(kb: Int, k: Int, on: Boolean) {
+        synchronized(apertadas) { apertadas[kb][k] = on }
+        if (!avisoTeclas) {                                          // a tela recebe no maximo 20 vezes por segundo
+            avisoTeclas = true
+            ui.postDelayed({
+                avisoTeclas = false
+                val l = synchronized(apertadas) { (0 until 128).filter { apertadas[0][it] || apertadas[1][it] } }
+                ouvinte.teclas(l)
+            }, 50)
+        }
     }
 
     private fun ligarDaw() {
@@ -137,6 +197,7 @@ class Teclado(private val ctx: Context, private val ui: Handler, private val ouv
     }
 
     private fun mensagem(porta: Int, st: Int, d1: Int, d2: Int) {
+        if (!principalLaunchkey) { mensagemExtra(st, d1, d2, 0); return }    // teclado comum como teclado 1
         val tipo = st and 0xF0
         val ch = st and 0x0F
         contagem[porta] = (contagem[porta] ?: 0) + 1
@@ -169,23 +230,13 @@ class Teclado(private val ctx: Context, private val ui: Handler, private val ouv
             ui.post { ouvinte.daw(st, d1, d2) }
             return
         }
-        val r = Motor.teclas(st, d1, d2)
+        val r = Motor.teclas(st, d1, d2, 0)
         if (r >= 1000) { val k = r - 1000; ui.post { ouvinte.ponto(k) }; return }
-        if (tipo == 0x90 || tipo == 0x80) {
-            synchronized(apertadas) { apertadas[d1] = tipo == 0x90 && d2 > 0 }
-            if (!avisoTeclas) {                                      // a tela recebe no maximo 20 vezes por segundo
-                avisoTeclas = true
-                ui.postDelayed({
-                    avisoTeclas = false
-                    val l = synchronized(apertadas) { (0 until 128).filter { apertadas[it] } }
-                    ouvinte.teclas(l)
-                }, 50)
-            }
-        }
+        if (tipo == 0x90 || tipo == 0x80) avisarTeclas(0, d1, tipo == 0x90 && d2 > 0)
     }
 
     /** Le as mensagens MIDI (com "running status"); sysex e relogio sao ignorados. */
-    private inner class Receptor(private val porta: Int) : MidiReceiver() {
+    private inner class Receptor(private val porta: Int, private val kb: Int = 0) : MidiReceiver() {
         private var status = 0
         private val dados = IntArray(2)
         private var n = 0
@@ -205,7 +256,10 @@ class Teclado(private val ctx: Context, private val ui: Handler, private val ouv
                 val precisa = if (tipo == 0xC0 || tipo == 0xD0) 1 else 2
                 if (n < precisa) continue
                 n = 0
-                synchronized(this@Teclado) { mensagem(porta, status, dados[0], if (precisa == 2) dados[1] else 0) }
+                synchronized(this@Teclado) {
+                    if (kb == 1) mensagemExtra(status, dados[0], if (precisa == 2) dados[1] else 0)
+                    else mensagem(porta, status, dados[0], if (precisa == 2) dados[1] else 0)
+                }
             }
         }
     }

@@ -65,7 +65,7 @@ const nomeNota = (n) => NOTAS[n % 12] + (Math.floor(n / 12) - 1);
 
 // ------------------------------------------------------------ estado
 const E = {
-  parts: FAMILIAS.map((f, i) => ({ on: i === 0, vol: i === 0 ? 100 : 0, mao: i === 6 ? 'esq' : 'dir', som: null, pagina: 0 })),
+  parts: FAMILIAS.map((f, i) => ({ on: i === 0, vol: i === 0 ? 100 : 0, mao: i === 6 ? 'esq' : 'dir', tec: 'ambos', som: null, pagina: 0 })),
   sel: 0, grupo: 0, geral: 100, params: { ...PARAM_INI }, paginaKnobs: 0,
   split: { on: false, ponto: 60 }, pedalModo: 'substituir', maxVozes: 256, latencia: 'normal',
   memorias: [null, null, null, null, null, null, null, null], memAtual: -1,
@@ -100,6 +100,7 @@ function salvar() { clearTimeout(tSalvar); tSalvar = setTimeout(salvarJa, 400); 
 function sincronizar() {
   if (!NATIVO) return;
   window.Nativo.rota(E.parts.map((p) => (p.on ? 1 : 0)).join(','), E.parts.map((p) => ({ dir: 0, esq: 1, ambas: 2 }[p.mao] ?? 0)).join(','),
+    E.parts.map((p) => ({ '1': 0, '2': 1, ambos: 2 }[p.tec] ?? 2)).join(','),
     !!E.split.on, E.split.ponto | 0, E.pedalModo === 'somar' ? 1 : 0);
 }
 addEventListener('pagehide', salvarJa);
@@ -341,6 +342,22 @@ function familiaApertou(i) {
   familiaToque(i);
 }
 function familiaSoltou(i) { clearTimeout(timersFam.get(i)); timersFam.delete(i); }
+// dois controladores: cada familia toca no teclado 1, no teclado 2 ou nos dois
+let extraAnt = '';
+function avisoTeclado2() {
+  if (!NATIVO || !lk || !lk.est) return;
+  const ex = lk.est.extra || '';
+  if (ex && ex !== extraAnt) aviso('Teclado 2: ' + ex, 'a etiqueta T1/T2 embaixo da família escolhe o teclado', 6000, true);
+  else if (!ex && extraAnt) aviso('Teclado 2 desconectado', extraAnt, 4000);
+  extraAnt = ex;
+}
+function trocarTeclado(i) {
+  const p = E.parts[i], ordem = ['1', '2', 'ambos'];
+  p.tec = ordem[(ordem.indexOf(p.tec || 'ambos') + 1) % 3];
+  aviso(FAMILIAS[i].nome, { '1': 'só no teclado 1', '2': 'só no teclado 2', ambos: 'nos dois teclados' }[p.tec]);
+  salvar(); desenhar();
+}
+const doisTeclados = () => !!(NATIVO && lk && lk.est && lk.est.quantos >= 2);
 function trocarMao(i) {
   const ordem = ['dir', 'esq', 'ambas'];
   const p = E.parts[i];
@@ -385,7 +402,7 @@ function paginaPads(d) {
 const memTimers = new Map();
 function memGravar(n) {
   E.memorias[n] = {
-    parts: E.parts.map((p) => ({ on: p.on, vol: p.vol, mao: p.mao, som: p.som })),
+    parts: E.parts.map((p) => ({ on: p.on, vol: p.vol, mao: p.mao, tec: p.tec, som: p.som })),
     split: { ...E.split }, sel: E.sel,
     params: Object.fromEntries(Object.entries(E.params).filter(([k]) => !['Andamento', 'Vol fundo', 'Vol bateria'].includes(k))),
   };
@@ -399,7 +416,7 @@ function memChamar(n) {
   m.parts.forEach((d, i) => {
     const p = E.parts[i];
     const mudouSom = d.on && !mesmoSom(d.som, p.som);
-    p.on = d.on; p.mao = d.mao || 'dir'; p.som = d.som || p.som;
+    p.on = d.on; p.mao = d.mao || 'dir'; p.tec = d.tec || p.tec || 'ambos'; p.som = d.som || p.som;
     if (p.vol !== d.vol) { p.vol = d.vol; volPendente.set(i, d.vol); if (NATIVO) window.Nativo.volPendente(i, Math.round(Math.sqrt(Math.pow(d.vol / 127, 2)) * 127)); }   // volume novo entra na proxima nota
     if (mudouSom || (d.on && !som.bancos.has((p.som || {}).arq || ''))) aplicarParte(i);
   });
@@ -764,7 +781,7 @@ function montar() {
     const d = document.createElement('div'); d.className = 'faixa';
     d.innerHTML = `<button class="fader" aria-label="Volume"><div class="cursor"></div><span class="num"></span></button>
       <button class="fam" aria-label="${geral ? 'Dividir teclado' : 'Família'}"></button><span class="rot"></span>
-      ${geral ? '<span></span>' : '<button class="mao"></button>'}`;
+      ${geral ? '<span></span>' : '<span class="tags"><button class="mao"></button><button class="tec"></button></span>'}`;
     fx.appendChild(d);
     const fader = d.querySelector('.fader');
     arrastarFader(fader, (v) => { if (geral) setGeral(v); else setVolume(E.grupo * FAIXAS + j, v); });
@@ -774,6 +791,7 @@ function montar() {
       fam.addEventListener('pointerdown', (e) => { e.preventDefault(); fam.classList.add('segurando'); familiaApertou(E.grupo * FAIXAS + j); });
       for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) fam.addEventListener(ev, () => { fam.classList.remove('segurando'); familiaSoltou(E.grupo * FAIXAS + j); });
       d.querySelector('.mao').onclick = () => trocarMao(E.grupo * FAIXAS + j);
+      d.querySelector('.tec').onclick = () => trocarTeclado(E.grupo * FAIXAS + j);
     }
   }
   const kn = $('knobs');
@@ -910,6 +928,10 @@ function desenharAgora() {
       const mao = d.querySelector('.mao');
       mao.style.visibility = E.split.on && q.on ? 'visible' : 'hidden';
       mao.textContent = { dir: 'dir.', esq: 'esq.', ambas: 'ambas' }[q.mao];
+      mao.style.display = E.split.on ? '' : 'none';
+      const tec = d.querySelector('.tec');
+      tec.style.display = doisTeclados() && q.on ? '' : 'none';
+      tec.textContent = { '1': 'T1', '2': 'T2', ambos: 'T1+2' }[q.tec || 'ambos'];
     }
   });
   // knobs
@@ -1196,7 +1218,7 @@ async function comecar() {
   catch (e) { $('ab-texto').innerHTML = '<span class="erro">Não consegui ligar o som: ' + (e.message || e) + '</span>'; $('comecar').disabled = false; return; }
   som.aoMedir = () => atualizarEstado();
   try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {}
-  lk = new (NATIVO ? LaunchkeyNativo : Launchkey)({ tecla: (a, b, c) => { registrar('T', a, b, c); teclaMidi(a, b, c); }, daw: (a, b, c) => { registrar('D', a, b, c); dawMidi(a, b, c); }, mudou: (setup) => { if (setup) { enviarKnobs(); avisoSom(); } pintar(); desenhar(); } });
+  lk = new (NATIVO ? LaunchkeyNativo : Launchkey)({ tecla: (a, b, c) => { registrar('T', a, b, c); teclaMidi(a, b, c); }, daw: (a, b, c) => { registrar('D', a, b, c); dawMidi(a, b, c); }, mudou: (setup) => { if (setup) { enviarKnobs(); avisoSom(); } avisoTeclado2(); pintar(); desenhar(); } });
   $('ab-texto').textContent = 'Procurando o teclado…';
   try { await lk.conectar(); } catch (e) { console.warn(e); }
   // os sons guardados abrem em segundo plano: o painel nunca fica preso nesta tela

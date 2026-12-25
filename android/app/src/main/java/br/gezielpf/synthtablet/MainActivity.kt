@@ -175,17 +175,18 @@ class MainActivity : Activity(), Teclado.Ouvinte {
         @JavascriptInterface fun tudoOff(ch: Int) = Motor.tudoOff(ch)
         @JavascriptInterface fun programa(ch: Int, sf: Int, banco: Int, prog: Int): Int = Motor.programa(ch, sf, banco, prog)
         @JavascriptInterface fun descarregar(sf: Int) = Motor.descarregarSf(sf)
-        @JavascriptInterface fun rota(on: String, mao: String, divisao: Boolean, ponto: Int, pedalModo: Int) {
+        @JavascriptInterface fun rota(on: String, mao: String, tec: String, divisao: Boolean, ponto: Int, pedalModo: Int) {
             val a = on.split(",").map { it.trim().toIntOrNull() ?: 0 }.toIntArray()
             val b = mao.split(",").map { it.trim().toIntOrNull() ?: 0 }.toIntArray()
-            if (a.size >= 16 && b.size >= 16) Motor.rota(a, b, divisao, ponto, pedalModo)
+            val t = tec.split(",").map { it.trim().toIntOrNull() ?: 2 }.toIntArray()
+            if (a.size >= 16 && b.size >= 16 && t.size >= 16) Motor.rota(a, b, t, divisao, ponto, pedalModo)
         }
         @JavascriptInterface fun esperarPonto(on: Boolean) = Motor.esperarPonto(on)
         // teclado na tela: mesmo caminho das teclas do controlador
-        @JavascriptInterface fun tecla(st: Int, d1: Int, d2: Int): Int = Motor.teclas(st, d1, d2)
+        @JavascriptInterface fun tecla(st: Int, d1: Int, d2: Int): Int = Motor.teclas(st, d1, d2, 0)
         @JavascriptInterface fun testar(k: Int) {
-            Motor.teclas(0x90, k, 100)
-            ui.postDelayed({ Motor.teclas(0x80, k, 0) }, 600)
+            Motor.teclas(0x90, k, 100, 0)
+            ui.postDelayed({ Motor.teclas(0x80, k, 0, 0) }, 600)
         }
         @JavascriptInterface fun aba(nome: String) { teclado.aba = nome }
         @JavascriptInterface fun polifonia(n: Int) = Motor.polifonia(n)
@@ -205,6 +206,7 @@ class MainActivity : Activity(), Teclado.Ouvinte {
             }
         }
         @JavascriptInterface fun teclado(): String = JSONObject().put("conectado", teclado.conectado)
+            .put("quantos", teclado.quantos).put("extra", teclado.nomeExtra)
             .put("daw", teclado.respostaDaw).put("descricao", teclado.descricao()).toString()
         @JavascriptInterface fun procurarTeclado() { ui.post { teclado.procurarDeNovo() } }
         @JavascriptInterface fun biblioteca(): String = bib.json()

@@ -20,9 +20,9 @@ object Motor {
     @JvmStatic external fun metro(on: Boolean, bpm: Float)
     @JvmStatic external fun silencio()
     @JvmStatic external fun tudoOff(ch: Int)
-    @JvmStatic external fun rota(on: IntArray, mao: IntArray, divisao: Boolean, ponto: Int, pedalModo: Int)
+    @JvmStatic external fun rota(on: IntArray, mao: IntArray, tec: IntArray, divisao: Boolean, ponto: Int, pedalModo: Int)
     @JvmStatic external fun esperarPonto(on: Boolean)
-    @JvmStatic external fun teclas(st: Int, d1: Int, d2: Int): Int
+    @JvmStatic external fun teclas(st: Int, d1: Int, d2: Int, teclado: Int): Int
     @JvmStatic external fun polifonia(n: Int)
     @JvmStatic external fun qualidade(metodo: Int)
     @JvmStatic external fun modoReverb(modo: Int)

@@ -409,18 +409,27 @@ static int maoDe[NP];                   // 0 direita, 1 esquerda, 2 ambas
 static bool divisao = false;
 static int ponto = 60;
 static int pedalModo = 0;               // 0 substitui a nota anterior, 1 soma
-static uint32_t soando[128];            // tecla apertada -> canais onde tocou
-static bool apertada[128];
-static uint32_t presa[128];             // soltas mas seguras pelo pedal (modo substituir)
-static bool pedal = false;
+// dois teclados: 0 = principal (Launchkey, ou o primeiro conectado, ou o da tela), 1 = qualquer outro
+static const int NT = 2;
+static int tecDe[NP];                   // 0 so o teclado 1, 1 so o teclado 2, 2 os dois
+static uint32_t soando[NT][128];        // tecla apertada -> canais onde tocou
+static bool apertada[NT][128];
+static uint32_t presa[NT][128];         // soltas mas seguras pelo pedal (modo substituir)
+static bool pedal[NT] = {false, false};
 static int volPend[NP];
 static bool esperandoPonto = false;
 
-static uint32_t canaisPara(int k) {
+static uint32_t doTeclado(int kb) {
+    uint32_t m = 0;
+    for (int i = 0; i < NP; i++) if (tecDe[i] == kb || tecDe[i] == 2) m |= 1u << i;
+    return m;
+}
+
+static uint32_t canaisPara(int k, int kb) {
     uint32_t todas = 0, lado = 0;
     int qual = k < ponto ? 1 : 0;
     for (int i = 0; i < NP; i++) {
-        if (!parteOn[i]) continue;
+        if (!parteOn[i] || !(tecDe[i] == kb || tecDe[i] == 2)) continue;
         todas |= 1u << i;
         if (maoDe[i] == qual || maoDe[i] == 2) lado |= 1u << i;
     }
@@ -432,43 +441,43 @@ static void notaOff(uint32_t chans, int k) {
 }
 
 // devolve 1000 + tecla quando a tecla virou o ponto de divisao
-static int teclaOn(int k, int v) {
+static int teclaOn(int k, int v, int kb) {
     if (esperandoPonto) { esperandoPonto = false; ponto = k; return 1000 + k; }
-    if (apertada[k]) notaOff(soando[k], k);
-    if (presa[k]) { notaOff(presa[k], k); presa[k] = 0; }
-    uint32_t chans = canaisPara(k);
+    if (apertada[kb][k]) notaOff(soando[kb][k], k);
+    if (presa[kb][k]) { notaOff(presa[kb][k], k); presa[kb][k] = 0; }
+    uint32_t chans = canaisPara(k, kb);
     for (int c = 0; c < NP; c++) {
         if (!(chans & (1u << c))) continue;
         if (volPend[c] >= 0) { fluid_synth_cc(sy, c, 7, volPend[c]); volPend[c] = -1; }
         fluid_synth_noteon(sy, c, k, v);
     }
-    soando[k] = chans; apertada[k] = true;
+    soando[kb][k] = chans; apertada[kb][k] = true;
     return -1;
 }
 
-static void teclaOff(int k) {
-    if (!apertada[k]) return;
-    apertada[k] = false;
-    uint32_t chans = soando[k];
-    soando[k] = 0;
-    if (pedal && pedalModo == 0) { presa[k] |= chans; return; }
+static void teclaOff(int k, int kb) {
+    if (!apertada[kb][k]) return;
+    apertada[kb][k] = false;
+    uint32_t chans = soando[kb][k];
+    soando[kb][k] = 0;
+    if (pedal[kb] && pedalModo == 0) { presa[kb][k] |= chans; return; }
     notaOff(chans, k);                  // no modo somar o FluidSynth segura com o pedal
 }
 
-static void soltarPresas() {
+static void soltarPresas(int kb) {
     for (int k = 0; k < 128; k++) {
-        if (!presa[k]) continue;
-        uint32_t c = presa[k];
-        presa[k] = 0;
-        if (apertada[k]) c &= ~soando[k];
+        if (!presa[kb][k]) continue;
+        uint32_t c = presa[kb][k];
+        presa[kb][k] = 0;
+        if (apertada[kb][k]) c &= ~soando[kb][k];
         notaOff(c, k);
     }
 }
 
-static void setPedal(bool on) {
-    if (pedal && !on && pedalModo == 0) soltarPresas();
-    if (pedalModo == 1) for (int c = 0; c < NP; c++) fluid_synth_cc(sy, c, 64, on ? 127 : 0);
-    pedal = on;
+static void setPedal(bool on, int kb) {
+    if (pedal[kb] && !on && pedalModo == 0) soltarPresas(kb);
+    if (pedalModo == 1) { uint32_t m = doTeclado(kb); for (int c = 0; c < NP; c++) if (m & (1u << c)) fluid_synth_cc(sy, c, 64, on ? 127 : 0); }
+    pedal[kb] = on;
 }
 
 extern "C" {
@@ -511,7 +520,7 @@ JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_bip(JNIEnv *, jclass) 
 JNIEXPORT jstring JNICALL Java_br_gezielpf_synthtablet_Motor_iniciar(JNIEnv *env, jclass) {
     if (!sy) {
         acharNucleos();
-        for (int i = 0; i < NP; i++) { volPend[i] = -1; maoDe[i] = i == 6 ? 1 : 0; }
+        for (int i = 0; i < NP; i++) { volPend[i] = -1; maoDe[i] = i == 6 ? 1 : 0; tecDe[i] = 2; }
         abrindo = true;
         bool ok = abrir();
         abrindo = false;
@@ -621,7 +630,7 @@ JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_silencio(JNIEnv *, jcl
     std::lock_guard<std::mutex> g(mRota);
     for (int c = 0; c < 32; c++) { fluid_synth_cc(sy, c, 64, 0); fluid_synth_all_sounds_off(sy, c); }
     std::memset(soando, 0, sizeof soando); std::memset(apertada, 0, sizeof apertada); std::memset(presa, 0, sizeof presa);
-    pedal = false;
+    pedal[0] = pedal[1] = false;
 }
 
 JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_tudoOff(JNIEnv *, jclass, jint ch) {
@@ -629,19 +638,20 @@ JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_tudoOff(JNIEnv *, jcla
 }
 
 // estado das familias para o roteamento das teclas
-JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_rota(JNIEnv *env, jclass, jintArray on, jintArray mao,
+JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_rota(JNIEnv *env, jclass, jintArray on, jintArray mao, jintArray tec,
                                                               jboolean div, jint pt, jint modo) {
     std::lock_guard<std::mutex> g(mRota);
-    jint a[NP], b[NP];
+    jint a[NP], b[NP], t[NP];
     env->GetIntArrayRegion(on, 0, NP, a);
     env->GetIntArrayRegion(mao, 0, NP, b);
-    for (int i = 0; i < NP; i++) { parteOn[i] = a[i] != 0; maoDe[i] = b[i]; }
+    env->GetIntArrayRegion(tec, 0, NP, t);
+    for (int i = 0; i < NP; i++) { parteOn[i] = a[i] != 0; maoDe[i] = b[i]; tecDe[i] = t[i] < 0 || t[i] > 2 ? 2 : t[i]; }
     divisao = div; ponto = pt;
     if (modo != pedalModo && sy) {
-        soltarPresas();
+        for (int kb = 0; kb < NT; kb++) soltarPresas(kb);
         for (int c = 0; c < NP; c++) fluid_synth_cc(sy, c, 64, 0);
         pedalModo = modo;
-        if (pedal && modo == 1) for (int c = 0; c < NP; c++) fluid_synth_cc(sy, c, 64, 127);
+        if (modo == 1) for (int kb = 0; kb < NT; kb++) if (pedal[kb]) { uint32_t m = doTeclado(kb); for (int c = 0; c < NP; c++) if (m & (1u << c)) fluid_synth_cc(sy, c, 64, 127); }
     }
 }
 
@@ -651,20 +661,21 @@ JNIEXPORT void JNICALL Java_br_gezielpf_synthtablet_Motor_esperarPonto(JNIEnv *,
 }
 
 // mensagem da porta das teclas; devolve 1000 + tecla quando ela virou o ponto de divisao
-JNIEXPORT jint JNICALL Java_br_gezielpf_synthtablet_Motor_teclas(JNIEnv *, jclass, jint stt, jint d1, jint d2) {
+JNIEXPORT jint JNICALL Java_br_gezielpf_synthtablet_Motor_teclas(JNIEnv *, jclass, jint stt, jint d1, jint d2, jint kbj) {
     if (!sy) return -1;
-    int tipo = stt & 0xF0;
+    int tipo = stt & 0xF0, kb = kbj == 1 ? 1 : 0;
     d1 &= 0x7F; d2 &= 0x7F;
     std::lock_guard<std::mutex> g(mRota);
-    if (tipo == 0x90 && d2 > 0) return teclaOn(d1, d2);
-    if (tipo == 0x80 || tipo == 0x90) { teclaOff(d1); return -1; }
+    if (tipo == 0x90 && d2 > 0) return teclaOn(d1, d2, kb);
+    if (tipo == 0x80 || tipo == 0x90) { teclaOff(d1, kb); return -1; }
+    uint32_t m = doTeclado(kb);         // rodas e pedais so mexem nas familias deste teclado
     if (tipo == 0xB0) {
-        if (d1 == 64) setPedal(d2 >= 64);
+        if (d1 == 64) setPedal(d2 >= 64, kb);
         else if (d1 == 1 || d1 == 2 || d1 == 4 || d1 == 11 || d1 == 66 || d1 == 67)
-            for (int c = 0; c < NP; c++) fluid_synth_cc(sy, c, d1, d2);
+            for (int c = 0; c < NP; c++) if (m & (1u << c)) fluid_synth_cc(sy, c, d1, d2);
         return -1;
     }
-    if (tipo == 0xE0) { int v = (d2 << 7) | d1; for (int c = 0; c < NP; c++) fluid_synth_pitch_bend(sy, c, v); }
+    if (tipo == 0xE0) { int v = (d2 << 7) | d1; for (int c = 0; c < NP; c++) if (m & (1u << c)) fluid_synth_pitch_bend(sy, c, v); }
     return -1;
 }
 
